@@ -21,24 +21,26 @@ BRIGHTNESS_DESC = _DESC_BY_KEY["brightness_level"]
 FAN_SPEED_DESC = _DESC_BY_KEY["fan_speed"]
 
 
-def _mock_dehumidifier_wrapper() -> MagicMock:
+def _mock_dehumidifier_wrapper(connected: bool = True) -> MagicMock:
     wrapper = MagicMock()
     wrapper.device_stub.mac = "aabbccddeeff"
     wrapper.device_stub.alias = "Dehumidifier1"
     wrapper.device_stub.model = "modelX"
     wrapper.device_stub.sw_version = "1.0"
+    wrapper.is_connected = connected
     wrapper.is_dehumidifier = True
     wrapper.features.supports_brightness_level = False
     wrapper.async_set_speed = AsyncMock(return_value=True)
     return wrapper
 
 
-def _mock_purifier_wrapper() -> MagicMock:
+def _mock_purifier_wrapper(connected: bool = True) -> MagicMock:
     wrapper = MagicMock()
     wrapper.device_stub.mac = "aabbccddeeff"
     wrapper.device_stub.alias = "Purifier1"
     wrapper.device_stub.model = "modelY"
     wrapper.device_stub.sw_version = "1.0"
+    wrapper.is_connected = connected
     wrapper.is_dehumidifier = False
     wrapper.features.supports_brightness_level = True
     wrapper.async_set_brightness_level = AsyncMock(return_value=True)
@@ -100,15 +102,18 @@ def test_brightness_available_follows_is_on(is_on, expected_available) -> None:
 
 
 @pytest.mark.parametrize(
-    ("state", "expected_available"),
+    ("state", "connected", "expected_available"),
     [
-        ({}, True),  # state present -> available regardless of power
-        (None, False),  # state None -> unavailable
+        ({}, True, True),  # state present -> available regardless of power
+        ({}, False, False),  # state present -> available regardless of power
+        (None, False, False),  # state None -> unavailable
     ],
 )
-def test_fan_speed_available_follows_state(state, expected_available) -> None:
+def test_fan_speed_available_follows_connection_state(
+    state, connected, expected_available
+) -> None:
     """fan_speed entity is available whenever state is not None (power-agnostic)."""
-    wrapper = _mock_dehumidifier_wrapper()
+    wrapper = _mock_dehumidifier_wrapper(connected)
     wrapper.get_state = Mock(return_value=state)
 
     entity = WinixSelectEntity(wrapper, Mock(), FAN_SPEED_DESC)

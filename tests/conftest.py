@@ -127,14 +127,18 @@ def mock_airpurifier_driver_with_payload(
 ) -> AirPurifierDriver:
     """Return a mocked AirPurifierDriver instance."""
 
+    connection_response = Mock()
+    connection_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    connection_response.status = 200
+
     json_value = {"body": {"data": [{"attributes": request.param}]}}
 
-    response = Mock()
-    response.json = AsyncMock(return_value=json_value)
-    response.status = 200
+    state_response = Mock()
+    state_response.json = AsyncMock(return_value=json_value)
+    state_response.status = 200
 
     client = Mock()  # aiohttp.ClientSession
-    client.get = AsyncMock(return_value=response)
+    client.get = AsyncMock(side_effect=[connection_response, state_response])
 
     device_id = "device_1"
     identity_id = "test_identity_id"
@@ -156,14 +160,18 @@ def mock_dehumidifier_driver_with_payload(
 ) -> DehumidifierDriver:
     """Return a mocked DehumidifierDriver instance with preset payload."""
 
+    connection_response = Mock()
+    connection_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    connection_response.status = 200
+
     json_value = {"body": {"data": [{"attributes": request.param}]}}
 
-    response = Mock()
-    response.json = AsyncMock(return_value=json_value)
-    response.status = 200
+    state_response = Mock()
+    state_response.json = AsyncMock(return_value=json_value)
+    state_response.status = 200
 
     client = Mock()  # aiohttp.ClientSession
-    client.get = AsyncMock(return_value=response)
+    client.get = AsyncMock(side_effect=[connection_response, state_response])
 
     device_id = "device_1"
     identity_id = "test_identity_id"
@@ -185,14 +193,18 @@ def mock_air_conditioner_driver_with_payload(
 ) -> AirConditionerDriver:
     """Return a mocked AirConditionerDriver instance with preset payload."""
 
+    connection_response = Mock()
+    connection_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    connection_response.status = 200
+
     json_value = {"body": {"data": [{"attributes": request.param}]}}
 
-    response = Mock()
-    response.json = AsyncMock(return_value=json_value)
-    response.status = 200
+    state_response = Mock()
+    state_response.json = AsyncMock(return_value=json_value)
+    state_response.status = 200
 
     client = Mock()  # aiohttp.ClientSession
-    client.get = AsyncMock(return_value=response)
+    client.get = AsyncMock(side_effect=[connection_response, state_response])
 
     device_id = "device_1"
     identity_id = "test_identity_id"

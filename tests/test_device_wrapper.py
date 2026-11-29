@@ -51,10 +51,10 @@ AirConditionerDriver_TypeName = "custom_components.winix.driver.AirConditionerDr
     ("mock_states", "is_auto", "is_manual", "is_on", "is_plasma_on", "is_sleep"),
     [
         # On
-        (({"S07": "1"}, {"S07": "1"}), False, False, False, False, False),
+        (({"S07": "1"}, {"S07": "1"}, True), False, False, False, False, False),
         # On, plasma on
         (
-            ({ATTR_POWER: ON_VALUE, "S07": "1"}, {"S07": "1"}),
+            ({ATTR_POWER: ON_VALUE, "S07": "1"}, {"S07": "1"}, True),
             False,
             False,
             True,
@@ -65,6 +65,7 @@ AirConditionerDriver_TypeName = "custom_components.winix.driver.AirConditionerDr
             (
                 {ATTR_POWER: ON_VALUE, ATTR_PLASMA: ON_VALUE, "S07": "1"},
                 {"S07": "1"},
+                True,
             ),
             False,
             False,
@@ -77,6 +78,7 @@ AirConditionerDriver_TypeName = "custom_components.winix.driver.AirConditionerDr
             (
                 {ATTR_POWER: ON_VALUE, ATTR_MODE: MODE_AUTO, "S07": "1"},
                 {"S07": "1"},
+                True,
             ),
             True,
             False,
@@ -89,6 +91,7 @@ AirConditionerDriver_TypeName = "custom_components.winix.driver.AirConditionerDr
             (
                 {ATTR_POWER: ON_VALUE, ATTR_MODE: MODE_MANUAL, "S07": "1"},
                 {"S07": "1"},
+                True,
             ),
             False,
             True,
@@ -101,6 +104,7 @@ AirConditionerDriver_TypeName = "custom_components.winix.driver.AirConditionerDr
             (
                 {ATTR_POWER: ON_VALUE, ATTR_AIRFLOW: AIRFLOW_SLEEP, "S07": "1"},
                 {"S07": "1"},
+                True,
             ),
             False,
             False,
@@ -520,7 +524,7 @@ async def test_dehumidifier_auto_dry_flag(power_value, is_on, is_auto_dry) -> No
     # Use {} as the raw state as since mock_state doesn't have any sensor data
     with patch(
         f"{DehumidifierDriver_TypeName}.get_states",
-        AsyncMock(return_value=(mock_state, {})),
+        AsyncMock(return_value=(mock_state, {}, True)),
     ):
         wrapper = build_mock_dehumidifier_wrapper()
         await wrapper.update()
@@ -583,6 +587,7 @@ async def test_ac_is_drying(power_value, expected_power_on, expected_drying) -> 
             return_value=(
                 {"ac_power": power_value} if power_value is not None else {},
                 {},
+                True,
             )
         ),
     ):
