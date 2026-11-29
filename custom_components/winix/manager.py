@@ -51,8 +51,7 @@ class WinixEntity(CoordinatorEntity):
     @property
     def available(self) -> bool:
         """Return True if entity is available."""
-        state = self.device_wrapper.get_state()
-        return state is not None
+        return self.device_wrapper.is_connected
 
     def _async_write_state_and_schedule_refresh(self) -> None:
         """Write optimistic state and schedule a delayed coordinator refresh."""
