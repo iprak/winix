@@ -77,6 +77,9 @@ class WinixDriver:
     # pylint: disable=line-too-long
     CTRL_URL = "https://us.api.winix-iot.com/common/control/devices/{deviceid}/{identityid}/{attribute}:{value}"
     STATE_URL = "https://us.api.winix-iot.com/common/event/sttus/devices/{deviceid}"
+    CONNECTION_STATE_URL = (
+        "https://us.api.winix-iot.com/common/event/connsttus/devices/{deviceid}"
+    )
 
     category_keys: dict[str, str] | None = None
     state_keys: dict[str, dict[str, str]] | None = None
@@ -136,12 +139,49 @@ class WinixDriver:
             self.state_keys[category][state_key],
         )
 
-    async def get_states(self) -> tuple[dict[str, str | int], dict[str, str]]:
+    async def get_states(self) -> tuple[dict[str, str | int], dict[str, str], bool]:
         """Get the device computed and raw states.
 
         This raises HomeAssistantError on communication errors, but returns an empty dict if the response is successfully received but doesn't contain expected data.
         This allows callers to handle missing data without crashing.
         """
+
+        # pylint: disable=pointless-string-statement
+        """
+        {
+            'statusCode': 200,
+            'headers': {'resultCode': 'S100', 'resultMessage': 'device connected'},
+            'body': {'deviceId': '847207688172_38hfydh49n', 'connYn': 'Y', 'updateTime': 1795417595898, 'sessionId': 'd9143ecd-ece0-40fe-b657-0db41d1d88d7', 'utcDatetime': '2026-11-23 07:06:35.035', 'utcTimestamp': 1795417595, 'deviceGroup': 'Air01', 'modelId': 'C610_US'}
+        }
+        """
+
+        # First get the device connection status, and if connected, then get the device state data. If not connected, return empty dicts.
+        try:
+            response = await self._client.get(
+                self.CONNECTION_STATE_URL.format(deviceid=self.device_id)
+            )
+            response.raise_for_status()
+            json = await response.json()
+        except aiohttp.ClientResponseError as err:
+            raise WinixTransientError(
+                f"Failed to download connection status data: HTTP {err.status}"
+            ) from err
+        except aiohttp.ClientError as err:
+            raise WinixTransientError(f"Error communicating with Winix: {err}") from err
+        except TimeoutError as err:
+            raise WinixTransientError("Timeout communicating with Winix") from err
+
+        try:
+            LOGGER.debug(json)
+            connected_payload = json["body"].get(
+                "connYn"
+            )  # body can be empty if device is unregistered
+        except Exception as err:  # pylint: disable=broad-except # noqa: BLE001
+            LOGGER.error("Error parsing response json, received %s", json, exc_info=err)
+            return {}, {}, False
+
+        if connected_payload != "Y":
+            return {}, {}, False
 
         try:
             response = await self._client.get(
@@ -182,7 +222,7 @@ class WinixDriver:
         headers = json.get("headers", {})
         if headers.get("resultMessage") == "no data":
             LOGGER.info("No data received")
-            return {}, {}
+            return {}, {}, True
 
         output = {}
 
@@ -193,7 +233,7 @@ class WinixDriver:
             LOGGER.error("Error parsing response json, received %s", json, exc_info=err)
 
             # Return empty object so that callers don't crash (#37)
-            return {}, {}
+            return {}, {}, True
 
         for payload_key, attribute in payload.items():
             for category, local_key in self.category_keys.items():
@@ -209,7 +249,7 @@ class WinixDriver:
                         except ValueError:
                             continue
 
-        return output, payload
+        return output, payload, True
 
 
 class AirConditionerDriver(WinixDriver):
