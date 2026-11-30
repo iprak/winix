@@ -4,10 +4,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.winix.const import (
     AIRFLOW_HIGH,
@@ -134,12 +131,14 @@ def test_construction(hass: HomeAssistant) -> None:
 def test_device_availability(hass: HomeAssistant) -> None:
     """Test device availability."""
     device_wrapper = Mock()
+    device_wrapper.is_connected = False
     device_wrapper.get_state = Mock(return_value=None)
 
     device = WinixPurifier(device_wrapper, Mock())
     assert not device.available
 
     device_wrapper.get_state = Mock(return_value={})
+    device_wrapper.is_connected = True
     assert device.available
 
 

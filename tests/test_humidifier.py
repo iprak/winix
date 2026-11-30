@@ -42,13 +42,14 @@ def build_dehumidifier(hass: HomeAssistant, device_wrapper: Mock) -> WinixDehumi
     return device
 
 
-def _mock_dehumidifier_wrapper() -> Mock:
+def _mock_dehumidifier_wrapper(connected: bool = True) -> Mock:
     """Return a MagicMock device_wrapper configured for dehumidifier tests."""
     wrapper = MagicMock()
     wrapper.device_stub.mac = "aabbccddeeff"
     wrapper.device_stub.alias = "Dehumidifier1"
     wrapper.device_stub.model = "modelX"
     wrapper.device_stub.sw_version = "1.0"
+    wrapper.is_connected = connected
     wrapper.is_dehumidifier = True
     wrapper.is_on = False
     wrapper.async_turn_on = AsyncMock()
@@ -148,7 +149,7 @@ def test_available_when_state_is_not_none() -> None:
 
 def test_unavailable_when_state_is_none() -> None:
     """Entity is unavailable when get_state returns None."""
-    wrapper = _mock_dehumidifier_wrapper()
+    wrapper = _mock_dehumidifier_wrapper(False)
     wrapper.get_state = Mock(return_value=None)
 
     device = WinixDehumidifier(wrapper, Mock())

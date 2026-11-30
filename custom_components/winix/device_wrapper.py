@@ -88,6 +88,7 @@ class WinixDeviceWrapper:
         # Start as empty object in case fan was operated before it got updated
         self._state = {}
         self._raw_state = {}
+        self._connected = False
 
         self._on = False
         self._auto = False
@@ -129,16 +130,16 @@ class WinixDeviceWrapper:
 
     async def update(self) -> None:
         """Update the device data."""
-        combined = await self._driver.get_states()
-        self._state = combined[0]
-        self._raw_state = combined[1]
+        self._state, self._raw_state, self._connected = await self._driver.get_states()
+
         self._update_common_flags()
         if self.is_air_purifier:
             self._update_air_purifier_flags()
             self._logger.debug(
-                "%s: updated on=%s, auto=%s, manual=%s, sleep=%s, "
+                "%s: updated connected=%s, on=%s, auto=%s, manual=%s, sleep=%s, "
                 "airflow=%s, plasma=%s",
                 self._alias,
+                self._connected,
                 self._on,
                 self._auto,
                 self._manual,
@@ -200,6 +201,11 @@ class WinixDeviceWrapper:
     def get_raw_state(self) -> dict[str, str]:
         """Return the device raw data."""
         return self._raw_state
+
+    @property
+    def is_connected(self) -> bool:
+        """Return True if the device is connected."""
+        return self._connected
 
     @property
     def features(self) -> Features:

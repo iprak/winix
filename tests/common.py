@@ -43,10 +43,64 @@ async def init_integration(
     test_device_stub: MyWinixDeviceStub,
     test_device_json: any,
     aioclient_mock: AiohttpClientMocker,
+    connected: bool = True,
+) -> MockConfigEntry:
+    """Prepare the integration."""
+
+    connection_status_json = {
+        "statusCode": 200,
+        "headers": {"resultCode": "S100", "resultMessage": "device connected"},
+        "body": {
+            "deviceId": TEST_DEVICE_ID,
+            "connYn": "Y" if connected else "N",
+            "updateTime": 1795417595898,
+            "sessionId": "d9143ecd-ece0-40fe-b657-0db41d1d88d7",
+            "utcDatetime": "2026-11-23 07:06:35.035",
+            "utcTimestamp": 1795417595,
+            "deviceGroup": "Air01",
+            "modelId": "C610_US",
+        },
+    }
+
+    return await _init_integration(
+        hass, test_device_stub, test_device_json, aioclient_mock, connection_status_json
+    )
+
+
+async def init_integration_unregistered_device(
+    hass: HomeAssistant,
+    test_device_stub: MyWinixDeviceStub,
+    test_device_json: any,
+    aioclient_mock: AiohttpClientMocker,
+) -> MockConfigEntry:
+    """Prepare the integration."""
+
+    connection_status_json = {
+        "statusCode": 200,
+        "headers": {"resultCode": "F300", "resultMessage": "device not registered"},
+        "body": {},
+    }
+
+    return await _init_integration(
+        hass, test_device_stub, test_device_json, aioclient_mock, connection_status_json
+    )
+
+
+async def _init_integration(
+    hass: HomeAssistant,
+    test_device_stub: MyWinixDeviceStub,
+    test_device_json: any,
+    aioclient_mock: AiohttpClientMocker,
+    connection_status_json,
 ) -> MockConfigEntry:
     """Prepare the integration."""
 
     entry = config_entry(hass)
+
+    aioclient_mock.get(
+        f"https://us.api.winix-iot.com/common/event/connsttus/devices/{TEST_DEVICE_ID}",
+        json=connection_status_json,
+    )
 
     aioclient_mock.get(
         f"https://us.api.winix-iot.com/common/event/sttus/devices/{TEST_DEVICE_ID}",

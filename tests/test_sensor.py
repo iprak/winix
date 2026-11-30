@@ -10,7 +10,7 @@ from custom_components.winix.const import WINIX_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from .common import init_integration  # noqa: TID251
+from .common import init_integration, init_integration_unregistered_device  # noqa: TID251
 
 TEST_DEVICE_ID = "847207352CE0_364yr8i989"
 PM25_SENSOR_ID = "sensor.winix_devicealias_pm_2_5"
@@ -58,6 +58,64 @@ async def test_sensors(
     entity_state = hass.states.get("sensor.winix_devicealias_max_filter_life")
     assert entity_state is not None
     assert entity_state.state == "6480"
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_sensor_availability_when_not_connected(
+    hass: HomeAssistant,
+    device_stub,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the sensors."""
+
+    await init_integration(hass, device_stub, {}, aioclient_mock, connected=False)
+
+    entity_state = hass.states.get("sensor.winix_devicealias_filter_life")
+    assert entity_state.state == "unavailable"
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_sensor_availability_when_connected_with_no_data(
+    hass: HomeAssistant,
+    device_stub,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the sensors."""
+
+    no_data = {
+        "statusCode": 200,
+        "headers": {"resultCode": "S100", "resultMessage": "no data"},
+        "body": {},
+    }
+
+    await init_integration(hass, device_stub, no_data, aioclient_mock, connected=True)
+
+    entity_state = hass.states.get("sensor.winix_devicealias_filter_life")
+    assert entity_state is not None
+    assert entity_state.state != "unavailable"
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+async def test_sensor_availability_unregistered_device(
+    hass: HomeAssistant,
+    device_stub,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test the sensors."""
+
+    no_data = {
+        "statusCode": 200,
+        "headers": {"resultCode": "S100", "resultMessage": "no data"},
+        "body": {},
+    }
+
+    await init_integration_unregistered_device(
+        hass, device_stub, no_data, aioclient_mock
+    )
+
+    entity_state = hass.states.get("sensor.winix_devicealias_filter_life")
+    assert entity_state is not None
+    assert entity_state.state == "unavailable"
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
