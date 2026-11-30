@@ -36,6 +36,7 @@ from .const import (
     WINIX_NAME,
     __min_ha_version__,
 )
+from .device_wrapper import WinixDeviceWrapper
 from .helpers import Helpers, WinixException
 from .manager import WinixManager
 
@@ -132,7 +133,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: WinixConfigEntry) -> boo
     # Remove stale entities. Entities build their unique IDs from the lowercased
     # MAC (WinixEntity), so the lookup has to lowercase it too.
     ent_reg = er.async_get(hass)
-    for wrapper in manager.get_device_wrappers():
+    device_wrappers = manager.get_device_wrappers()
+    for wrapper in device_wrappers:
         for prefix in ["air_qvalue", "aqi"]:
             unique_id = SENSOR_ENTITY_ID_FORMAT.format(
                 f"{WINIX_DOMAIN}_{prefix.lower()}_{wrapper.device_stub.mac.lower()}"
@@ -148,7 +150,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: WinixConfigEntry) -> boo
                 )
                 ent_reg.async_remove(entity_id)
 
+    _purge_deleted_devices(hass, entry, device_wrappers)
+
     return True
+
+
+def _purge_deleted_devices(
+    hass: HomeAssistant,
+    entry: WinixConfigEntry,
+    device_wrappers: list[WinixDeviceWrapper],
+) -> None:
+    """Purge deleted device entries."""
+
+    identifiers = {
+        (
+            WINIX_DOMAIN,
+            wrapper.device_stub.mac.lower(),
+        )
+        for wrapper in device_wrappers
+    }
+    device_reg = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(device_reg, entry.entry_id):
+        if not set(device.identifiers) & identifiers:
+            LOGGER.info("Removing obsolete device entry `%s`", device.name)
+            device_reg.async_remove_device(device.id)
 
 
 async def async_prepare_devices(
