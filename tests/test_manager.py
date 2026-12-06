@@ -1,7 +1,7 @@
 """Test Winix device manager updates."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -23,6 +23,8 @@ async def test_update_continues_after_device_error() -> None:
             SimpleNamespace(update=subsequent_update),
         ],
         _retry_on_error=False,
+        last_update_success=False,
+        async_update_listeners=Mock(),
     )
 
     with pytest.raises(
@@ -32,6 +34,7 @@ async def test_update_continues_after_device_error() -> None:
 
     failed_update.assert_awaited_once()
     subsequent_update.assert_awaited_once()
+    manager.async_update_listeners.assert_called_once_with()
     assert err.value.__cause__ is failed_update.side_effect
     assert err.value.retry_after == 15
 

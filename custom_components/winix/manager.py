@@ -105,9 +105,11 @@ class WinixManager(DataUpdateCoordinator):
 
         LOGGER.info("Updating devices")
         update_error: tuple[WinixTransientError, str] | None = None
+        updated_device = False
         for device_wrapper in self._device_wrappers:
             try:
                 await device_wrapper.update()
+                updated_device = True
             except WinixTransientError as err:
                 if update_error is None:
                     update_error = (err, device_wrapper.device_stub.alias)
@@ -115,6 +117,11 @@ class WinixManager(DataUpdateCoordinator):
         if update_error is None:
             self._retry_on_error = False
             return
+
+        # The coordinator suppresses listeners on consecutive failures, even if
+        # some wrappers refreshed successfully.
+        if updated_device and not self.last_update_success:
+            self.async_update_listeners()
 
         err, device_alias = update_error
         if not self._retry_on_error:
