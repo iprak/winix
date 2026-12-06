@@ -10,6 +10,7 @@ from custom_components.winix.driver import (
     AirConditionerDriver,
     AirPurifierDriver,
     DehumidifierDriver,
+    WinixDriver,
 )
 from custom_components.winix.stub import MyWinixDeviceStub
 
@@ -128,7 +129,13 @@ def mock_airpurifier_driver_with_payload(
     """Return a mocked AirPurifierDriver instance."""
 
     connection_response = Mock()
-    connection_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    connection_response.json = AsyncMock(
+        return_value={
+            "body": {
+                WinixDriver.CONNECTION_STATE_KEY: WinixDriver.CONNECTION_SUCCESS_VALUE
+            }
+        }
+    )
     connection_response.status = 200
 
     json_value = {"body": {"data": [{"attributes": request.param}]}}
@@ -161,7 +168,13 @@ def mock_dehumidifier_driver_with_payload(
     """Return a mocked DehumidifierDriver instance with preset payload."""
 
     connection_response = Mock()
-    connection_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    connection_response.json = AsyncMock(
+        return_value={
+            "body": {
+                WinixDriver.CONNECTION_STATE_KEY: WinixDriver.CONNECTION_SUCCESS_VALUE
+            }
+        }
+    )
     connection_response.status = 200
 
     json_value = {"body": {"data": [{"attributes": request.param}]}}
@@ -194,7 +207,13 @@ def mock_air_conditioner_driver_with_payload(
     """Return a mocked AirConditionerDriver instance with preset payload."""
 
     connection_response = Mock()
-    connection_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    connection_response.json = AsyncMock(
+        return_value={
+            "body": {
+                WinixDriver.CONNECTION_STATE_KEY: WinixDriver.CONNECTION_SUCCESS_VALUE
+            }
+        }
+    )
     connection_response.status = 200
 
     json_value = {"body": {"data": [{"attributes": request.param}]}}

@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
-from voluptuous.validators import Number
 
 from custom_components.winix.const import WINIX_AUTH_RESPONSE, WINIX_DOMAIN
 from custom_components.winix.device_wrapper import WinixDeviceWrapper
+from custom_components.winix.driver import WinixDriver
 from custom_components.winix.fan import WinixPurifier
 from custom_components.winix.manager import WinixManager
 from custom_components.winix.stub import MyWinixDeviceStub
@@ -52,7 +52,9 @@ async def init_integration(
         "headers": {"resultCode": "S100", "resultMessage": "device connected"},
         "body": {
             "deviceId": TEST_DEVICE_ID,
-            "connYn": "Y" if connected else "N",
+            WinixDriver.CONNECTION_STATE_KEY: WinixDriver.CONNECTION_SUCCESS_VALUE
+            if connected
+            else "N",
             "updateTime": 1795417595898,
             "sessionId": "d9143ecd-ece0-40fe-b657-0db41d1d88d7",
             "utcDatetime": "2026-11-23 07:06:35.035",
@@ -124,7 +126,7 @@ async def _init_integration(
     return entry
 
 
-def build_mock_wrapper(index: Number = 0) -> WinixDeviceWrapper:
+def build_mock_wrapper(index: int = 0) -> WinixDeviceWrapper:
     """Return a mocked WinixDeviceWrapper instance."""
     client = Mock()
 
@@ -140,7 +142,7 @@ def build_mock_wrapper(index: Number = 0) -> WinixDeviceWrapper:
     return WinixDeviceWrapper(client, device_stub, logger, "test_identity_id")
 
 
-def build_mock_dehumidifier_wrapper(index: Number = 0) -> WinixDeviceWrapper:
+def build_mock_dehumidifier_wrapper(index: int = 0) -> WinixDeviceWrapper:
     """Return a mocked WinixDeviceWrapper instance configured as a dehumidifier."""
     client = Mock()
 
@@ -156,7 +158,7 @@ def build_mock_dehumidifier_wrapper(index: Number = 0) -> WinixDeviceWrapper:
     return WinixDeviceWrapper(client, device_stub, logger, "test_identity_id")
 
 
-def build_mock_air_conditioner_wrapper(index: Number = 0) -> WinixDeviceWrapper:
+def build_mock_air_conditioner_wrapper(index: int = 0) -> WinixDeviceWrapper:
     """Return a mocked WinixDeviceWrapper instance configured as an air conditioner."""
     client = Mock()
 
@@ -172,7 +174,7 @@ def build_mock_air_conditioner_wrapper(index: Number = 0) -> WinixDeviceWrapper:
     return WinixDeviceWrapper(client, device_stub, logger, "test_identity_id")
 
 
-def build_fake_manager(wrapper_count: Number) -> WinixManager:
+def build_fake_manager(wrapper_count: int) -> WinixManager:
     """Return a mocked WinixManager instance."""
     wrappers = []
 

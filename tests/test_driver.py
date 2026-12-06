@@ -156,6 +156,23 @@ async def test_get_state(mock_airpurifier_driver_with_payload, expected) -> None
     assert combined_state[0] == expected
 
 
+@pytest.mark.parametrize("payload", [None, True, 1, {"unexpected": "value"}])
+async def test_get_state_handles_non_string_connection_payload(
+    mock_airpurifier_driver,
+    payload,
+) -> None:
+    """Test get_state treats non-string connection payloads as disconnected."""
+    connection_response = Mock()
+    connection_response.raise_for_status = Mock()
+    connection_response.json = AsyncMock(return_value={"body": {"connYn": payload}})
+    mock_airpurifier_driver._client.get = AsyncMock(  # noqa: SLF001
+        return_value=connection_response
+    )
+
+    assert await mock_airpurifier_driver.get_states() == ({}, {}, False)
+    mock_airpurifier_driver._client.get.assert_awaited_once()  # noqa: SLF001
+
+
 # ---------------------------------------------------------------------------
 # DehumidifierDriver tests
 # ---------------------------------------------------------------------------
