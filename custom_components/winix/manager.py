@@ -104,22 +104,30 @@ class WinixManager(DataUpdateCoordinator):
         """Fetch the latest data from the source. This overrides the method in DataUpdateCoordinator."""
 
         LOGGER.info("Updating devices")
-        try:
-            for device_wrapper in self._device_wrappers:
+        update_error: tuple[WinixTransientError, str] | None = None
+        for device_wrapper in self._device_wrappers:
+            try:
                 await device_wrapper.update()
-            self._retry_on_error = False
-        except WinixTransientError as err:
-            if not self._retry_on_error:
-                self._retry_on_error = True
-                raise UpdateFailed(
-                    f"Transient error during update ({err}), will retry in {RETRY_INTERVAL_SECONDS} seconds",
-                    retry_after=RETRY_INTERVAL_SECONDS,
-                ) from err
+            except WinixTransientError as err:
+                if update_error is None:
+                    update_error = (err, device_wrapper.device_stub.alias)
 
+        if update_error is None:
             self._retry_on_error = False
+            return
+
+        err, device_alias = update_error
+        if not self._retry_on_error:
+            self._retry_on_error = True
             raise UpdateFailed(
-                f"Retry failed ({err}), resuming normal polling"
+                f"Transient error updating `{device_alias}` ({err}), will retry in {RETRY_INTERVAL_SECONDS} seconds",
+                retry_after=RETRY_INTERVAL_SECONDS,
             ) from err
+
+        self._retry_on_error = False
+        raise UpdateFailed(
+            f"Retry failed updating `{device_alias}` ({err}), resuming normal polling"
+        ) from err
 
     def update_features(self) -> None:
         """Update the supported features based on the current state."""
