@@ -80,6 +80,8 @@ class WinixDriver:
     CONNECTION_STATE_URL = (
         "https://us.api.winix-iot.com/common/event/connsttus/devices/{deviceid}"
     )
+    CONNECTION_STATE_KEY = "connYn"
+    CONNECTION_SUCCESS_VALUE = "y"
 
     category_keys: dict[str, str] | None = None
     state_keys: dict[str, dict[str, str]] | None = None
@@ -171,16 +173,21 @@ class WinixDriver:
         except TimeoutError as err:
             raise WinixTransientError("Timeout communicating with Winix") from err
 
+        connected_payload: str = ""
+
         try:
             LOGGER.debug(json)
             connected_payload = json["body"].get(
-                "connYn"
+                self.CONNECTION_STATE_KEY, ""
             )  # body can be empty if device is unregistered
         except Exception as err:  # pylint: disable=broad-except # noqa: BLE001
             LOGGER.error("Error parsing response json, received %s", json, exc_info=err)
             return {}, {}, False
 
-        if connected_payload != "Y":
+        if (
+            not isinstance(connected_payload, str)
+            or connected_payload.lower() != self.CONNECTION_SUCCESS_VALUE
+        ):
             return {}, {}, False
 
         try:
