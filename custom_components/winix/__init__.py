@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from typing import Final
 
+import aiohttp
 from awesomeversion import AwesomeVersion
 from winix import auth
 
@@ -89,9 +90,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: WinixConfigEntry) -> boo
     client = aiohttp_client.async_get_clientsession(hass)
 
     manager = WinixManager(hass, entry, auth_response, DEFAULT_SCAN_INTERVAL, client)
-    new_auth_response = await async_prepare_devices(
-        hass, manager, user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
-    )
+    try:
+        new_auth_response = await async_prepare_devices(
+            hass, manager, user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
+        )
+    except aiohttp.ClientError as err:
+        raise ConfigEntryNotReady(f"Error communicating with Winix: {err}") from err
+    except TimeoutError as err:
+        raise ConfigEntryNotReady("Timeout communicating with Winix") from err
+
     if new_auth_response is not None:
         # Copy over new values
         LOGGER.debug(
