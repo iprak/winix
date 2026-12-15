@@ -173,6 +173,29 @@ async def test_get_state_handles_non_string_connection_payload(
     mock_airpurifier_driver._client.get.assert_awaited_once()  # noqa: SLF001
 
 
+async def test_get_state_assumes_connected_on_connection_status_429(
+    mock_airpurifier_driver,
+) -> None:
+    """A rate-limited connection check still allows fetching device state."""
+    connection_response = Mock()
+    connection_response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        request_info=Mock(), history=(), status=429, message="Too many requests"
+    )
+    state_response = Mock()
+    state_response.raise_for_status = Mock()
+    state_response.json = AsyncMock(
+        return_value={"body": {"data": [{"attributes": {"A02": "1"}}]}}
+    )
+    mock_airpurifier_driver._client.get = AsyncMock(  # noqa: SLF001
+        side_effect=[connection_response, state_response]
+    )
+
+    states = await mock_airpurifier_driver.get_states()
+
+    assert states == ({"power": "on"}, {"A02": "1"}, True)
+    assert mock_airpurifier_driver._client.get.await_count == 2  # noqa: SLF001
+
+
 # ---------------------------------------------------------------------------
 # DehumidifierDriver tests
 # ---------------------------------------------------------------------------

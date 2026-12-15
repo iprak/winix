@@ -157,7 +157,9 @@ class WinixDriver:
         }
         """
 
-        # First get the device connection status, and if connected, then get the device state data. If not connected, return empty dicts.
+        # A rate-limited connection check is inconclusive, so continue as if
+        # connected and try to fetch the latest device state.
+        assume_connected = False
         try:
             response = await self._client.get(
                 self.CONNECTION_STATE_URL.format(deviceid=self.device_id)
@@ -165,30 +167,39 @@ class WinixDriver:
             response.raise_for_status()
             json = await response.json()
         except aiohttp.ClientResponseError as err:
-            raise WinixTransientError(
-                f"Failed to download connection status data: HTTP {err.status}"
-            ) from err
+            if err.status == 429:
+                LOGGER.debug(
+                    "Received 429 Too Many Requests, assuming device is connected"
+                )
+                assume_connected = True
+            else:
+                raise WinixTransientError(
+                    f"Failed to download connection status data: HTTP {err.status}"
+                ) from err
         except aiohttp.ClientError as err:
             raise WinixTransientError(f"Error communicating with Winix: {err}") from err
         except TimeoutError as err:
             raise WinixTransientError("Timeout communicating with Winix") from err
 
-        connected_payload: str = ""
+        if not assume_connected:
+            connected_payload: str = ""
 
-        try:
-            LOGGER.debug(json)
-            connected_payload = json["body"].get(
-                self.CONNECTION_STATE_KEY, ""
-            )  # body can be empty if device is unregistered
-        except Exception as err:  # pylint: disable=broad-except # noqa: BLE001
-            LOGGER.error("Error parsing response json, received %s", json, exc_info=err)
-            return {}, {}, False
+            try:
+                LOGGER.debug(json)
+                connected_payload = json["body"].get(
+                    self.CONNECTION_STATE_KEY, ""
+                )  # body can be empty if device is unregistered
+            except Exception as err:  # pylint: disable=broad-except # noqa: BLE001
+                LOGGER.error(
+                    "Error parsing response json, received %s", json, exc_info=err
+                )
+                return {}, {}, False
 
-        if (
-            not isinstance(connected_payload, str)
-            or connected_payload.lower() != self.CONNECTION_SUCCESS_VALUE
-        ):
-            return {}, {}, False
+            if (
+                not isinstance(connected_payload, str)
+                or connected_payload.lower() != self.CONNECTION_SUCCESS_VALUE
+            ):
+                return {}, {}, False
 
         try:
             response = await self._client.get(
