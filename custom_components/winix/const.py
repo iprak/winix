@@ -4,7 +4,7 @@ from enum import StrEnum, unique
 import logging
 from typing import Final
 
-__min_ha_version__ = "2024.8"
+__min_ha_version__ = "2026.9"
 
 LOGGER = logging.getLogger(__package__)
 

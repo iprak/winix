@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.fan import ENTITY_ID_FORMAT, FanEntity, FanEntityFeature
 from homeassistant.const import ATTR_ENTITY_ID
@@ -79,7 +79,7 @@ async def async_setup_entry(
             WINIX_DOMAIN,
             service,
             async_service_handler,
-            schema=vol.Schema({ATTR_ENTITY_ID: cv.entity_ids}),
+            schema=probatio.Schema({ATTR_ENTITY_ID: cv.entity_ids}),
         )
 
     LOGGER.info("Added %s Winix fans", len(entities))
