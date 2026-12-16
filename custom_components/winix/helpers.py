@@ -41,6 +41,7 @@ _COGNITO_IDENTITY_CLIENT = boto3.client(
 HEADERS = {
     "Content-Type": "application/octet-stream",
     "Accept": "application/octet-stream",
+    "User-Agent": "Dart/3.11 (dart:io)",
 }
 
 

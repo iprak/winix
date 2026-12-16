@@ -56,6 +56,10 @@ from .const import (
 
 RETRY_DELAY = 1  # seconds
 
+HEADERS = {
+    "User-Agent": "Dart/3.11 (dart:io)",
+}
+
 
 class WinixTransientError(HomeAssistantError):
     """Raised for transient network errors that may resolve on retry."""
@@ -110,7 +114,8 @@ class WinixDriver:
                         identityid=self._identity_id,
                         attribute=attr,
                         value=value,
-                    )
+                    ),
+                    headers=HEADERS,
                 )
                 response.raise_for_status()
                 raw_resp = await response.text()
@@ -162,7 +167,8 @@ class WinixDriver:
         assume_connected = False
         try:
             response = await self._client.get(
-                self.CONNECTION_STATE_URL.format(deviceid=self.device_id)
+                self.CONNECTION_STATE_URL.format(deviceid=self.device_id),
+                headers=HEADERS,
             )
             response.raise_for_status()
             json = await response.json()
@@ -203,7 +209,7 @@ class WinixDriver:
 
         try:
             response = await self._client.get(
-                self.STATE_URL.format(deviceid=self.device_id)
+                self.STATE_URL.format(deviceid=self.device_id), headers=HEADERS
             )
             response.raise_for_status()
             json = await response.json()
@@ -437,7 +443,7 @@ class AirPurifierDriver(WinixDriver):
         """
         try:
             response = await self._client.get(
-                self.PARAM_URL.format(deviceid=self.device_id)
+                self.PARAM_URL.format(deviceid=self.device_id), headers=HEADERS
             )
             response.raise_for_status()
             json = await response.json()

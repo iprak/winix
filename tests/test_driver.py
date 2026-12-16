@@ -7,6 +7,7 @@ import pytest
 
 from custom_components.winix.const import ATTR_POWER, OFF_VALUE
 from custom_components.winix.driver import (
+    HEADERS,
     AirConditionerDriver,
     AirPurifierDriver,
     DehumidifierDriver,
@@ -66,7 +67,9 @@ async def test_control_success(mock_airpurifier_driver) -> None:
         attribute="A02",
         value="0",
     )
-    mock_airpurifier_driver._client.get.assert_awaited_once_with(expected_url)  # noqa: SLF001
+    mock_airpurifier_driver._client.get.assert_awaited_once_with(  # noqa: SLF001
+        expected_url, headers=HEADERS
+    )
     response.text.assert_awaited_once()
 
 
