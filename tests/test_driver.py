@@ -1,5 +1,7 @@
 """Test WinixDriver component."""
 
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
@@ -11,8 +13,10 @@ from custom_components.winix.driver import (
     AirConditionerDriver,
     AirPurifierDriver,
     DehumidifierDriver,
+    WinixRateLimitError,
 )
 from homeassistant.exceptions import HomeAssistantError
+from multidict import CIMultiDict
 
 # ---------------------------------------------------------------------------
 # AirPurifierDriver tests
@@ -197,6 +201,102 @@ async def test_get_state_assumes_connected_on_connection_status_429(
 
     assert states == ({"power": "on"}, {"A02": "1"}, True)
     assert mock_airpurifier_driver._client.get.await_count == 2  # noqa: SLF001
+
+
+@pytest.mark.parametrize("limited_endpoint", ["connection", "state"])
+async def test_get_state_uses_rate_limit_header(
+    mock_airpurifier_driver, limited_endpoint
+) -> None:
+    """Stop this poll when Winix provides a retry interval."""
+    driver = mock_airpurifier_driver
+    limited_response = Mock()
+    limited_response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        request_info=Mock(),
+        history=(),
+        status=429,
+        headers=CIMultiDict({"Retry-After": "600"}),
+    )
+    connected_response = Mock()
+    connected_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    if limited_endpoint == "connection":
+        responses = [limited_response]
+    else:
+        responses = [connected_response, limited_response]
+    driver._client.get = AsyncMock(side_effect=responses)  # noqa: SLF001
+
+    with patch("custom_components.winix.driver.monotonic", return_value=0):
+        with pytest.raises(WinixRateLimitError, match="HTTP 429") as err:
+            await driver.get_states()
+
+    assert err.value.retry_after == 630
+    assert driver._client.get.await_count == len(responses)  # noqa: SLF001
+    with patch("custom_components.winix.driver.monotonic", return_value=600):
+        with pytest.raises(WinixRateLimitError, match="cooldown") as waiting:
+            await driver.get_states()
+    assert waiting.value.retry_after == 30
+    assert driver._client.get.await_count == len(responses)  # noqa: SLF001
+    state_response = Mock(
+        json=AsyncMock(return_value={"body": {"data": [{"attributes": {"S08": "79"}}]}})
+    )
+    with patch("custom_components.winix.driver.monotonic", return_value=630):
+        driver._client.get.side_effect = [connected_response, state_response]  # noqa: SLF001
+        assert await driver.get_states() == ({}, {"S08": "79"}, True)
+
+
+async def test_poll_budget_limits_extra_refreshes(mock_airpurifier_driver) -> None:
+    """At most eight polls are allowed in a rolling ten-minute window."""
+    driver = mock_airpurifier_driver
+    connected = Mock()
+    connected.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
+    state = Mock()
+    state.json = AsyncMock(
+        return_value={"body": {"data": [{"attributes": {"S08": "79"}}]}}
+    )
+    driver._client.get = AsyncMock(side_effect=[connected, state] * 9)  # noqa: SLF001
+
+    with patch("custom_components.winix.driver.monotonic") as clock:
+        for now in range(0, 80, 10):
+            clock.return_value = now
+            assert await driver.get_states() == ({}, {"S08": "79"}, True)
+        clock.return_value = 80
+        with pytest.raises(WinixRateLimitError, match="request budget") as err:
+            await driver.get_states()
+        assert err.value.retry_after == 520
+        assert driver._client.get.await_count == 16  # noqa: SLF001
+        clock.return_value = 600
+        assert await driver.get_states() == ({}, {"S08": "79"}, True)
+
+    assert driver._client.get.await_count == 18  # noqa: SLF001
+
+
+@pytest.mark.parametrize("use_http_date", [True, False])
+async def test_poll_cooldown_handles_retry_dates_and_missing_headers(
+    mock_airpurifier_driver, use_http_date
+) -> None:
+    """Honor HTTP dates and pause for the full window if there is no header."""
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    headers = None
+    if use_http_date:
+        headers = CIMultiDict(
+            {"Retry-After": format_datetime(now + timedelta(seconds=180), usegmt=True)}
+        )
+    driver = mock_airpurifier_driver
+    connected = Mock(json=AsyncMock(return_value={"body": {"connYn": "Y"}}))
+    limited = Mock()
+    limited.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        request_info=Mock(), history=(), status=429, headers=headers
+    )
+    control = Mock(text=AsyncMock(return_value="OK"))
+    driver._client.get = AsyncMock(side_effect=[connected, limited, control])  # noqa: SLF001
+
+    with patch("custom_components.winix.driver.datetime", wraps=datetime) as clock:
+        clock.now.return_value = now
+        with pytest.raises(WinixRateLimitError) as err:
+            await driver.get_states()
+
+    assert err.value.retry_after == (210 if use_http_date else 630)
+    await driver.control(ATTR_POWER, OFF_VALUE)
+    control.text.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

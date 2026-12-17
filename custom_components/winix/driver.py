@@ -1,7 +1,11 @@
 """The WinixDriver component."""
 
 import asyncio
+from collections import deque
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from enum import Enum, unique
+from time import monotonic
 
 import aiohttp
 
@@ -55,6 +59,9 @@ from .const import (
 # Modified from https://github.com/hfern/winix to support async operations
 
 RETRY_DELAY = 1  # seconds
+POLL_WINDOW_SECONDS = 600
+MAX_POLLS_PER_WINDOW = 8
+RATE_LIMIT_GRACE_SECONDS = 30
 
 HEADERS = {
     "User-Agent": "Dart/3.11 (dart:io)",
@@ -63,6 +70,30 @@ HEADERS = {
 
 class WinixTransientError(HomeAssistantError):
     """Raised for transient network errors that may resolve on retry."""
+
+
+class WinixRateLimitError(WinixTransientError):
+    """Raised when polling must pause for one device."""
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        """Carry the cooldown to the coordinator."""
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _retry_after(error: aiohttp.ClientResponseError) -> float | None:
+    """Read a Retry-After delay in seconds or as an HTTP date."""
+    value = error.headers.get("Retry-After", "").strip() if error.headers else ""
+    if value.isascii() and value.isdecimal():
+        return max(1, int(value))
+    if value:
+        try:
+            retry_at = parsedate_to_datetime(value)
+        except (ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is not None:
+            return max(1, (retry_at - datetime.now(UTC)).total_seconds())
+    return None
 
 
 @unique
@@ -97,6 +128,35 @@ class WinixDriver:
         self.device_id = device_id
         self._client = client
         self._identity_id = identity_id
+        self._poll_resume_at = 0.0
+        self._poll_attempts: deque[float] = deque()
+
+    def _start_poll(self) -> None:
+        """Count each poll, including the ones requested by controls."""
+        now = monotonic()
+        if now < self._poll_resume_at:
+            raise WinixRateLimitError(
+                "Winix polling cooldown", self._poll_resume_at - now
+            )
+        while (
+            self._poll_attempts and self._poll_attempts[0] <= now - POLL_WINDOW_SECONDS
+        ):
+            self._poll_attempts.popleft()
+        if len(self._poll_attempts) >= MAX_POLLS_PER_WINDOW:
+            raise WinixRateLimitError(
+                "Winix polling request budget exhausted",
+                self._poll_attempts[0] + POLL_WINDOW_SECONDS - now,
+            )
+        self._poll_attempts.append(now)
+
+    def _rate_limit_poll(self, retry_after: float) -> WinixRateLimitError:
+        """Pause this device's polls without blocking its controls."""
+        delay = retry_after + RATE_LIMIT_GRACE_SECONDS
+        self._poll_resume_at = monotonic() + delay
+        LOGGER.warning(
+            "Winix returned HTTP 429; pausing device polling for %.0f s", delay
+        )
+        return WinixRateLimitError("Winix API rate limit (HTTP 429)", delay)
 
     async def _rpc_attr(self, attr: str, value: str) -> None:
         """Make a raw API call with the given attribute code and value.
@@ -146,13 +206,8 @@ class WinixDriver:
             self.state_keys[category][state_key],
         )
 
-    async def get_states(self) -> tuple[dict[str, str | int], dict[str, str], bool]:
-        """Get the device computed and raw states.
-
-        This raises HomeAssistantError on communication errors, but returns an empty dict if the response is successfully received but doesn't contain expected data.
-        This allows callers to handle missing data without crashing.
-        """
-
+    async def _check_connection(self) -> bool:
+        """Check the device connection before fetching its state."""
         # pylint: disable=pointless-string-statement
         """
         {
@@ -162,9 +217,6 @@ class WinixDriver:
         }
         """
 
-        # A rate-limited connection check is inconclusive, so continue as if
-        # connected and try to fetch the latest device state.
-        assume_connected = False
         try:
             response = await self._client.get(
                 self.CONNECTION_STATE_URL.format(deviceid=self.device_id),
@@ -174,38 +226,37 @@ class WinixDriver:
             json = await response.json()
         except aiohttp.ClientResponseError as err:
             if err.status == 429:
+                if (retry_after := _retry_after(err)) is not None:
+                    raise self._rate_limit_poll(retry_after) from err
                 LOGGER.debug(
-                    "Received 429 Too Many Requests, assuming device is connected"
+                    "Connection check returned HTTP 429 without a retry delay; "
+                    "trying the state endpoint"
                 )
-                assume_connected = True
-            else:
-                raise WinixTransientError(
-                    f"Failed to download connection status data: HTTP {err.status}"
-                ) from err
+                return True
+            raise WinixTransientError(
+                f"Failed to download connection status data: HTTP {err.status}"
+            ) from err
         except aiohttp.ClientError as err:
             raise WinixTransientError(f"Error communicating with Winix: {err}") from err
         except TimeoutError as err:
             raise WinixTransientError("Timeout communicating with Winix") from err
 
-        if not assume_connected:
-            connected_payload: str = ""
+        try:
+            LOGGER.debug(json)
+            connected_payload = json["body"].get(self.CONNECTION_STATE_KEY)
+        except Exception as err:  # pylint: disable=broad-except # noqa: BLE001
+            LOGGER.error("Error parsing response json, received %s", json, exc_info=err)
+            return False
+        return (
+            isinstance(connected_payload, str)
+            and connected_payload.lower() == self.CONNECTION_SUCCESS_VALUE
+        )
 
-            try:
-                LOGGER.debug(json)
-                connected_payload = json["body"].get(
-                    self.CONNECTION_STATE_KEY, ""
-                )  # body can be empty if device is unregistered
-            except Exception as err:  # pylint: disable=broad-except # noqa: BLE001
-                LOGGER.error(
-                    "Error parsing response json, received %s", json, exc_info=err
-                )
-                return {}, {}, False
-
-            if (
-                not isinstance(connected_payload, str)
-                or connected_payload.lower() != self.CONNECTION_SUCCESS_VALUE
-            ):
-                return {}, {}, False
+    async def get_states(self) -> tuple[dict[str, str | int], dict[str, str], bool]:
+        """Get the computed state, raw state, and connection state."""
+        self._start_poll()
+        if not await self._check_connection():
+            return {}, {}, False
 
         try:
             response = await self._client.get(
@@ -214,6 +265,10 @@ class WinixDriver:
             response.raise_for_status()
             json = await response.json()
         except aiohttp.ClientResponseError as err:
+            if err.status == 429:
+                raise self._rate_limit_poll(
+                    _retry_after(err) or POLL_WINDOW_SECONDS
+                ) from err
             raise WinixTransientError(
                 f"Failed to download data: HTTP {err.status}"
             ) from err

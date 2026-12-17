@@ -16,7 +16,7 @@ from homeassistant.helpers.update_coordinator import (
 
 from .const import LOGGER, WINIX_DOMAIN
 from .device_wrapper import WinixDeviceWrapper
-from .driver import WinixTransientError
+from .driver import WinixRateLimitError, WinixTransientError
 from .helpers import Helpers
 from .model import ModelsInfo
 
@@ -105,17 +105,25 @@ class WinixManager(DataUpdateCoordinator):
 
         LOGGER.info("Updating devices")
         update_error: tuple[WinixTransientError, str] | None = None
+        rate_limit: WinixRateLimitError | None = None
         updated_device = False
         for device_wrapper in self._device_wrappers:
             try:
                 await device_wrapper.update()
                 updated_device = True
+            except WinixRateLimitError as err:
+                if rate_limit is None or err.retry_after < rate_limit.retry_after:
+                    rate_limit = err
             except WinixTransientError as err:
                 if update_error is None:
                     update_error = (err, device_wrapper.device_stub.alias)
 
         if update_error is None:
             self._retry_on_error = False
+            if rate_limit is not None and not updated_device:
+                raise UpdateFailed(
+                    str(rate_limit), retry_after=rate_limit.retry_after
+                ) from rate_limit
             return
 
         # The coordinator suppresses listeners on consecutive failures, even if

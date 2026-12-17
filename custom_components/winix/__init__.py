@@ -53,7 +53,7 @@ SUPPORTED_PLATFORMS = [
     Platform.SELECT,
     Platform.SWITCH,
 ]
-DEFAULT_SCAN_INTERVAL: Final = 30
+DEFAULT_SCAN_INTERVAL: Final = 90
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WinixConfigEntry) -> bool:
