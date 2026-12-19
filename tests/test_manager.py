@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from custom_components.winix.driver import WinixTransientError
+from custom_components.winix.driver import WinixRateLimitError, WinixTransientError
 from custom_components.winix.manager import WinixManager
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -103,3 +103,40 @@ async def test_partial_success_followed_by_second_failure() -> None:
     manager.async_update_listeners.assert_called_once_with()
     assert manager._retry_on_error is False
     assert retry_err.value.retry_after is None
+
+
+async def test_rate_limit_does_not_delay_other_device_updates() -> None:
+    """The coordinator still publishes data from purifiers that can refresh."""
+    limited = AsyncMock(side_effect=WinixRateLimitError("Winix polling cooldown", 630))
+    healthy = AsyncMock()
+    manager = SimpleNamespace(
+        _device_wrappers=[
+            SimpleNamespace(update=limited),
+            SimpleNamespace(update=healthy),
+        ],
+        _retry_on_error=True,
+    )
+
+    await WinixManager._async_update_data(manager)  # noqa: SLF001
+
+    limited.assert_awaited_once()
+    healthy.assert_awaited_once()
+    assert not manager._retry_on_error
+
+
+async def test_all_devices_rate_limited_waits_until_first_can_poll() -> None:
+    """Use the next eligible device instead of starting a 15-second retry."""
+    updates = [
+        AsyncMock(side_effect=WinixRateLimitError("Winix polling cooldown", delay))
+        for delay in (630, 280)
+    ]
+    manager = SimpleNamespace(
+        _device_wrappers=[SimpleNamespace(update=update) for update in updates],
+        _retry_on_error=False,
+    )
+
+    with pytest.raises(UpdateFailed, match="cooldown") as err:
+        await WinixManager._async_update_data(manager)  # noqa: SLF001
+
+    assert err.value.retry_after == 280
+    assert not manager._retry_on_error
