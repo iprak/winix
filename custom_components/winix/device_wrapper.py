@@ -41,7 +41,12 @@ from .const import (
     Features,
     NumericPresetModes,
 )
-from .driver import AirConditionerDriver, AirPurifierDriver, DehumidifierDriver
+from .driver import (
+    AirConditionerDriver,
+    AirPurifierDriver,
+    DehumidifierDriver,
+    PollLimiter,
+)
 from .model import ModelsInfo
 from .stub import MyWinixDeviceStub
 
@@ -50,18 +55,20 @@ def _select_driver(
     device_stub: MyWinixDeviceStub,
     client: aiohttp.ClientSession,
     identity_id: str,
+    limiter: PollLimiter | None = None,
 ) -> AirPurifierDriver | DehumidifierDriver | AirConditionerDriver:
     """Return the driver that matches the device's product group."""
 
+    args = (device_stub.id, client, identity_id, device_stub.alias, limiter)
     product_group = (device_stub.product_group or "").casefold()
     if product_group.startswith("air"):
-        return AirPurifierDriver(device_stub.id, client, identity_id)
+        return AirPurifierDriver(*args)
 
     if product_group.startswith("deh"):
-        return DehumidifierDriver(device_stub.id, client, identity_id)
+        return DehumidifierDriver(*args)
 
     if product_group.startswith("acn"):
-        return AirConditionerDriver(device_stub.id, client, identity_id)
+        return AirConditionerDriver(*args)
 
     raise ValueError(
         f"Unsupported product_group '{device_stub.product_group}' for device {device_stub.alias}"
@@ -79,11 +86,12 @@ class WinixDeviceWrapper:
         device_stub: MyWinixDeviceStub,
         logger,
         identity_id: str,
+        limiter: PollLimiter | None = None,
     ) -> None:
         """Initialize the wrapper."""
 
         self._client = client
-        self._driver = _select_driver(device_stub, client, identity_id)
+        self._driver = _select_driver(device_stub, client, identity_id, limiter)
 
         # Start as empty object in case fan was operated before it got updated
         self._state = {}

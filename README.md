@@ -82,9 +82,10 @@ The table lists the sensors in each model's profile. A sensor is only created wh
 
 ### General Notes
 
-- The integration polls every 90 seconds and allows up to eight polls per device
-  in ten minutes, including refreshes after commands. When Winix returns a rate
-  limit, polling for that device pauses while other devices can still refresh.
+- The integration polls every 125 seconds and allows up to eight polls per
+  device in ten minutes, including refreshes after commands. When Winix returns
+  a rate limit, polling for that device pauses while other devices can still
+  refresh. Commands are never paused.
 - If devices are added/removed, then you would have to reload the integration.
 
 - Winix **does not support** simultaneous login from multiple devices. If you logged into the mobile app after configuring HomeAssistant, then the HomeAssistant session gets flagged as invalid and vice-versa.

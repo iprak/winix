@@ -1,12 +1,17 @@
 """Test Winix device manager updates."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
+import aiohttp
+from multidict import CIMultiDict
 import pytest
 
+from custom_components.winix.const import LOGGER
+from custom_components.winix.device_wrapper import WinixDeviceWrapper
 from custom_components.winix.driver import WinixRateLimitError, WinixTransientError
 from custom_components.winix.manager import WinixManager
+from custom_components.winix.stub import MyWinixDeviceStub
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 
@@ -105,38 +110,134 @@ async def test_partial_success_followed_by_second_failure() -> None:
     assert retry_err.value.retry_after is None
 
 
-async def test_rate_limit_does_not_delay_other_device_updates() -> None:
-    """The coordinator still publishes data from purifiers that can refresh."""
-    limited = AsyncMock(side_effect=WinixRateLimitError("Winix polling cooldown", 630))
-    healthy = AsyncMock()
-    manager = SimpleNamespace(
+def _rate_limited_manager(delays, setting_up: bool) -> SimpleNamespace:
+    """Build a manager whose devices are rate-limited for the given delays."""
+    return SimpleNamespace(
         _device_wrappers=[
-            SimpleNamespace(update=limited),
-            SimpleNamespace(update=healthy),
+            SimpleNamespace(
+                update=AsyncMock(
+                    side_effect=None
+                    if delay is None
+                    else WinixRateLimitError(
+                        "status reads paused after HTTP 429", delay
+                    )
+                ),
+                device_stub=SimpleNamespace(alias=f"Purifier {index}"),
+            )
+            for index, delay in enumerate(delays, start=1)
         ],
         _retry_on_error=True,
+        _setting_up=lambda: setting_up,
+        last_update_success=True,
+        async_update_listeners=Mock(),
+    )
+
+
+async def test_rate_limited_devices_are_skipped_quietly_after_setup() -> None:
+    """After setup, a rate-limited device keeps its state and others still update."""
+    manager = _rate_limited_manager([630, None, 280], setting_up=False)
+
+    await WinixManager._async_update_data(manager)  # noqa: SLF001
+
+    for wrapper in manager._device_wrappers:  # noqa: SLF001
+        wrapper.update.assert_awaited_once()
+    assert not manager._retry_on_error  # noqa: SLF001
+
+
+async def test_all_devices_rate_limited_after_setup_is_not_an_error() -> None:
+    """Skipped polls do not fail the refresh; regular polling resumes them."""
+    manager = _rate_limited_manager([630, 280], setting_up=False)
+
+    await WinixManager._async_update_data(manager)  # noqa: SLF001
+
+
+async def test_setup_waits_for_rate_limited_device() -> None:
+    """Setup is retried once every device can be read, naming the blocked one."""
+    manager = _rate_limited_manager([280, None, 630], setting_up=True)
+
+    with pytest.raises(UpdateFailed, match="`Purifier 3`") as err:
+        await WinixManager._async_update_data(manager)  # noqa: SLF001
+
+    assert err.value.retry_after == 630
+
+
+def _device_stub(number: int) -> MyWinixDeviceStub:
+    return MyWinixDeviceStub(
+        id=f"device_{number}",
+        mac=f"mac_{number}",
+        alias=f"Purifier {number}",
+        location_code="",
+        filter_replace_date="",
+        model="",
+        model_id="C545",
+        sw_version="",
+        product_group="Air01",
+    )
+
+
+async def test_three_devices_with_blocked_connection_checks_still_update(
+    caplog,
+) -> None:
+    """The reviewer's case: every connection check returns 429, state still loads."""
+
+    async def get(url, headers=None):
+        if "/connsttus/" in url:
+            response = Mock()
+            response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+                request_info=Mock(),
+                history=(),
+                status=429,
+                headers=CIMultiDict({"Retry-After": "600"}),
+            )
+            return response
+        return Mock(
+            json=AsyncMock(
+                return_value={"body": {"data": [{"attributes": {"A02": "1"}}]}}
+            )
+        )
+
+    client = SimpleNamespace(get=AsyncMock(side_effect=get))
+    wrappers = [
+        WinixDeviceWrapper(client, _device_stub(number), LOGGER, "id")
+        for number in (1, 2, 3)
+    ]
+    manager = SimpleNamespace(
+        _device_wrappers=wrappers,
+        _retry_on_error=False,
+        _setting_up=lambda: True,
+        last_update_success=True,
+        async_update_listeners=Mock(),
     )
 
     await WinixManager._async_update_data(manager)  # noqa: SLF001
 
-    limited.assert_awaited_once()
-    healthy.assert_awaited_once()
-    assert not manager._retry_on_error
+    assert all(wrapper.is_connected for wrapper in wrappers)
+    for number in (1, 2, 3):
+        assert f"Purifier {number}: Winix rate-limited the connection check" in (
+            caplog.text
+        )
 
 
-async def test_all_devices_rate_limited_waits_until_first_can_poll() -> None:
-    """Use the next eligible device instead of starting a 15-second retry."""
-    updates = [
-        AsyncMock(side_effect=WinixRateLimitError("Winix polling cooldown", delay))
-        for delay in (630, 280)
-    ]
+async def test_reload_reuses_poll_limiters() -> None:
+    """Rebuilding the device wrappers keeps each device's rate-limit state."""
     manager = SimpleNamespace(
-        _device_wrappers=[SimpleNamespace(update=update) for update in updates],
-        _retry_on_error=False,
+        hass=SimpleNamespace(data={}, async_add_executor_job=AsyncMock()),
+        _auth_response=SimpleNamespace(access_token="token", id_token="id"),
+        _client=Mock(),
+        models=Mock(get_filter_max_life=Mock(return_value=4000)),
     )
 
-    with pytest.raises(UpdateFailed, match="cooldown") as err:
-        await WinixManager._async_update_data(manager)  # noqa: SLF001
+    with (
+        patch("custom_components.winix.manager.WinixAccount"),
+        patch(
+            "custom_components.winix.manager.Helpers.get_device_stubs",
+            AsyncMock(return_value=[_device_stub(1), _device_stub(2)]),
+        ),
+    ):
+        await WinixManager.prepare_devices_wrappers(manager)
+        first = [w._driver._limiter for w in manager._device_wrappers]  # noqa: SLF001
+        await WinixManager.prepare_devices_wrappers(manager)
+        second = [w._driver._limiter for w in manager._device_wrappers]  # noqa: SLF001
 
-    assert err.value.retry_after == 280
-    assert not manager._retry_on_error
+    assert first == second
+    assert first[0] is not first[1]

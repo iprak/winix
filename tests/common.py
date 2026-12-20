@@ -44,8 +44,12 @@ async def init_integration(
     test_device_json: any,
     aioclient_mock: AiohttpClientMocker,
     connected: bool = True,
+    rate_limited_url: str | None = None,
 ) -> MockConfigEntry:
-    """Prepare the integration."""
+    """Prepare the integration.
+
+    rate_limited_url ("connsttus" or "sttus") makes that URL return HTTP 429.
+    """
 
     connection_status_json = {
         "statusCode": 200,
@@ -65,7 +69,12 @@ async def init_integration(
     }
 
     return await _init_integration(
-        hass, test_device_stub, test_device_json, aioclient_mock, connection_status_json
+        hass,
+        test_device_stub,
+        test_device_json,
+        aioclient_mock,
+        connection_status_json,
+        rate_limited_url,
     )
 
 
@@ -94,20 +103,25 @@ async def _init_integration(
     test_device_json: any,
     aioclient_mock: AiohttpClientMocker,
     connection_status_json,
+    rate_limited_url: str | None = None,
 ) -> MockConfigEntry:
     """Prepare the integration."""
 
     entry = config_entry(hass)
 
-    aioclient_mock.get(
-        f"https://us.api.winix-iot.com/common/event/connsttus/devices/{TEST_DEVICE_ID}",
-        json=connection_status_json,
-    )
-
-    aioclient_mock.get(
-        f"https://us.api.winix-iot.com/common/event/sttus/devices/{TEST_DEVICE_ID}",
-        json=test_device_json,
-    )
+    for url, json in (
+        ("connsttus", connection_status_json),
+        ("sttus", test_device_json),
+    ):
+        response = (
+            {"status": 429, "headers": {"Retry-After": "600"}}
+            if url == rate_limited_url
+            else {"json": json}
+        )
+        aioclient_mock.get(
+            f"https://us.api.winix-iot.com/common/event/{url}/devices/{TEST_DEVICE_ID}",
+            **response,
+        )
 
     with (
         patch(

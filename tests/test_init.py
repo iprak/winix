@@ -72,3 +72,35 @@ async def test_setup_retries_on_network_error(
         await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize(
+    ("rate_limited_url", "expected_state"),
+    [
+        ("connsttus", ConfigEntryState.LOADED),
+        ("sttus", ConfigEntryState.SETUP_RETRY),
+    ],
+    ids=["connection_check", "status_read"],
+)
+async def test_setup_with_rate_limited_url(
+    hass: HomeAssistant,
+    device_stub: MyWinixDeviceStub,
+    device_data,
+    aioclient_mock: AiohttpClientMocker,
+    rate_limited_url: str,
+    expected_state: ConfigEntryState,
+) -> None:
+    """A blocked connection check doesn't stop setup; a blocked status read waits."""
+
+    entry = await init_integration(
+        hass,
+        device_stub,
+        device_data,
+        aioclient_mock,
+        rate_limited_url=rate_limited_url,
+    )
+
+    assert entry.state is expected_state
+    if expected_state is ConfigEntryState.SETUP_RETRY:
+        assert f"`{device_stub.alias}`" in entry.reason

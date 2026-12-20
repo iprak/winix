@@ -5,6 +5,7 @@ from email.utils import format_datetime
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
+from multidict import CIMultiDict
 import pytest
 
 from custom_components.winix.const import ATTR_POWER, OFF_VALUE
@@ -13,10 +14,10 @@ from custom_components.winix.driver import (
     AirConditionerDriver,
     AirPurifierDriver,
     DehumidifierDriver,
+    PollLimiter,
     WinixRateLimitError,
 )
 from homeassistant.exceptions import HomeAssistantError
-from multidict import CIMultiDict
 
 # ---------------------------------------------------------------------------
 # AirPurifierDriver tests
@@ -203,44 +204,109 @@ async def test_get_state_assumes_connected_on_connection_status_429(
     assert mock_airpurifier_driver._client.get.await_count == 2  # noqa: SLF001
 
 
-@pytest.mark.parametrize("limited_endpoint", ["connection", "state"])
-async def test_get_state_uses_rate_limit_header(
-    mock_airpurifier_driver, limited_endpoint
-) -> None:
-    """Stop this poll when Winix provides a retry interval."""
-    driver = mock_airpurifier_driver
-    limited_response = Mock()
-    limited_response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+def _rate_limited_response(retry_after: str = "600") -> Mock:
+    """Build a response that fails with HTTP 429 and a Retry-After header."""
+    response = Mock()
+    response.raise_for_status.side_effect = aiohttp.ClientResponseError(
         request_info=Mock(),
         history=(),
         status=429,
-        headers=CIMultiDict({"Retry-After": "600"}),
+        headers=CIMultiDict({"Retry-After": retry_after}),
     )
-    connected_response = Mock()
-    connected_response.json = AsyncMock(return_value={"body": {"connYn": "Y"}})
-    if limited_endpoint == "connection":
-        responses = [limited_response]
-    else:
-        responses = [connected_response, limited_response]
-    driver._client.get = AsyncMock(side_effect=responses)  # noqa: SLF001
+    return response
 
-    with patch("custom_components.winix.driver.monotonic", return_value=0):
-        with pytest.raises(WinixRateLimitError, match="HTTP 429") as err:
-            await driver.get_states()
 
-    assert err.value.retry_after == 630
-    assert driver._client.get.await_count == len(responses)  # noqa: SLF001
-    with patch("custom_components.winix.driver.monotonic", return_value=600):
-        with pytest.raises(WinixRateLimitError, match="cooldown") as waiting:
-            await driver.get_states()
-    assert waiting.value.retry_after == 30
-    assert driver._client.get.await_count == len(responses)  # noqa: SLF001
-    state_response = Mock(
+def _connected_response() -> Mock:
+    return Mock(json=AsyncMock(return_value={"body": {"connYn": "Y"}}))
+
+
+def _state_response() -> Mock:
+    return Mock(
         json=AsyncMock(return_value={"body": {"data": [{"attributes": {"S08": "79"}}]}})
     )
-    with patch("custom_components.winix.driver.monotonic", return_value=630):
-        driver._client.get.side_effect = [connected_response, state_response]  # noqa: SLF001
+
+
+def _requested_urls(driver) -> list[str]:
+    return [call.args[0] for call in driver._client.get.await_args_list]  # noqa: SLF001
+
+
+async def test_connection_check_rate_limit_still_reads_state(
+    mock_airpurifier_driver, caplog
+) -> None:
+    """Winix limits each URL separately, so a blocked connection check only skips itself."""
+    driver = mock_airpurifier_driver
+    driver._client.get = AsyncMock(  # noqa: SLF001
+        side_effect=[_rate_limited_response(), _state_response()]
+    )
+
+    with patch("custom_components.winix.driver.monotonic", return_value=0):
         assert await driver.get_states() == ({}, {"S08": "79"}, True)
+    assert "device_1: Winix rate-limited the connection check" in caplog.text
+    assert "pausing it for 630 s" in caplog.text
+
+    # During the pause only the state URL is requested.
+    driver._client.get = AsyncMock(side_effect=[_state_response()])  # noqa: SLF001
+    with patch("custom_components.winix.driver.monotonic", return_value=600):
+        assert await driver.get_states() == ({}, {"S08": "79"}, True)
+    assert _requested_urls(driver) == [driver.STATE_URL.format(deviceid="device_1")]
+
+    # After the pause the connection check runs again.
+    driver._client.get = AsyncMock(  # noqa: SLF001
+        side_effect=[_connected_response(), _state_response()]
+    )
+    with patch("custom_components.winix.driver.monotonic", return_value=630):
+        assert await driver.get_states() == ({}, {"S08": "79"}, True)
+    assert driver._client.get.await_count == 2  # noqa: SLF001
+
+
+async def test_state_rate_limit_pauses_status_reads(
+    mock_airpurifier_driver, caplog
+) -> None:
+    """A blocked state URL stops this device's polls until Retry-After passes."""
+    driver = mock_airpurifier_driver
+    driver._client.get = AsyncMock(  # noqa: SLF001
+        side_effect=[_connected_response(), _rate_limited_response()]
+    )
+
+    with (
+        patch("custom_components.winix.driver.monotonic", return_value=0),
+        pytest.raises(WinixRateLimitError, match="HTTP 429") as err,
+    ):
+        await driver.get_states()
+    assert err.value.retry_after == 630
+    assert "device_1: Winix rate-limited the status read" in caplog.text
+
+    with (
+        patch("custom_components.winix.driver.monotonic", return_value=600),
+        pytest.raises(WinixRateLimitError, match="paused") as waiting,
+    ):
+        await driver.get_states()
+    assert waiting.value.retry_after == 30
+    assert driver._client.get.await_count == 2  # noqa: SLF001
+
+    driver._client.get = AsyncMock(  # noqa: SLF001
+        side_effect=[_connected_response(), _state_response()]
+    )
+    with patch("custom_components.winix.driver.monotonic", return_value=630):
+        assert await driver.get_states() == ({}, {"S08": "79"}, True)
+
+
+async def test_rebuilt_driver_keeps_the_pause() -> None:
+    """A reload or setup retry builds a new driver but must not poll a paused device."""
+    limiter = PollLimiter()
+    client = Mock(
+        get=AsyncMock(side_effect=[_connected_response(), _rate_limited_response()])
+    )
+    with patch("custom_components.winix.driver.monotonic", return_value=0):
+        with pytest.raises(WinixRateLimitError):
+            await AirPurifierDriver(
+                "device_1", client, "id", limiter=limiter
+            ).get_states()
+
+        rebuilt = AirPurifierDriver("device_1", client, "id", limiter=limiter)
+        with pytest.raises(WinixRateLimitError, match="paused"):
+            await rebuilt.get_states()
+    assert client.get.await_count == 2
 
 
 async def test_poll_budget_limits_extra_refreshes(mock_airpurifier_driver) -> None:
@@ -259,7 +325,7 @@ async def test_poll_budget_limits_extra_refreshes(mock_airpurifier_driver) -> No
             clock.return_value = now
             assert await driver.get_states() == ({}, {"S08": "79"}, True)
         clock.return_value = 80
-        with pytest.raises(WinixRateLimitError, match="request budget") as err:
+        with pytest.raises(WinixRateLimitError, match="8 polls") as err:
             await driver.get_states()
         assert err.value.retry_after == 520
         assert driver._client.get.await_count == 16  # noqa: SLF001
