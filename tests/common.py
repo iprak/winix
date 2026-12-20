@@ -197,6 +197,9 @@ def build_fake_manager(wrapper_count: int) -> WinixManager:
 
     manager = MagicMock()
     manager.get_device_wrappers = Mock(return_value=wrappers)
+    # The fake also stands in for each device's coordinator, so tests can
+    # check the refreshes an entity requests.
+    manager.get_coordinator = Mock(return_value=manager)
 
     manager.async_request_refresh = AsyncMock()
     return manager

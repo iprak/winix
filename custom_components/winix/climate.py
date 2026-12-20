@@ -21,7 +21,7 @@ from .const import (
     AC_MODE_FAN_ONLY,
     LOGGER,
 )
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 
 FAN_SPEEDS = ["1", "2", "3", "4", "5"]
 FAN_MODE_TURBO = "turbo"
@@ -45,7 +45,7 @@ async def async_setup_entry(
     """Set up Winix air conditioner climate entities."""
     manager = entry.runtime_data
     entities = [
-        WinixAirConditioner(wrapper, manager)
+        WinixAirConditioner(wrapper, manager.get_coordinator(wrapper))
         for wrapper in manager.get_device_wrappers()
         if wrapper.is_air_conditioner
     ]
@@ -82,7 +82,7 @@ class WinixAirConditioner(WinixEntity, ClimateEntity):
 
     _attr_translation_key = "air_conditioner"
 
-    def __init__(self, wrapper, coordinator: WinixManager) -> None:
+    def __init__(self, wrapper, coordinator: WinixDeviceCoordinator) -> None:
         """Initialize the climate entity."""
         super().__init__(wrapper, coordinator)
         self._attr_unique_id = ENTITY_ID_FORMAT.format(f"{WINIX_DOMAIN}_{self._mac}")

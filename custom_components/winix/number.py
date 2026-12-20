@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import WinixConfigEntry
 from .const import ATTR_TIMER, LOGGER
 from .device_wrapper import WinixDeviceWrapper
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -56,7 +56,7 @@ async def async_setup_entry(
     manager = entry.runtime_data
 
     entities = [
-        WinixNumberEntity(wrapper, manager, description)
+        WinixNumberEntity(wrapper, manager.get_coordinator(wrapper), description)
         for description in NUMBER_DESCRIPTIONS
         for wrapper in manager.get_device_wrappers()
         if description.exists_fn(wrapper)
@@ -73,7 +73,7 @@ class WinixNumberEntity(WinixEntity, NumberEntity):
     def __init__(
         self,
         wrapper: WinixDeviceWrapper,
-        coordinator: WinixManager,
+        coordinator: WinixDeviceCoordinator,
         description: WinixNumberEntityDescription,
     ) -> None:
         """Initialize the number entity."""

@@ -26,7 +26,7 @@ from .const import (
     SENSOR_MAX_FILTER_LIFE,
 )
 from .device_wrapper import WinixDeviceWrapper
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 from .model import EnumSensorInfo, SensorInfo
 
 
@@ -106,6 +106,7 @@ async def async_setup_entry(
     entities = []
 
     for wrapper in manager.get_device_wrappers():
+        coordinator = manager.get_coordinator(wrapper)
         sensors = manager.models.get_sensors(wrapper.device_stub.model_id)
 
         # A model profile lists every sensor the model can have, but some units
@@ -115,12 +116,12 @@ async def async_setup_entry(
             sensors = [sensor for sensor in sensors if sensor.attr_id in raw_state]
 
         entities.extend(
-            [WinixIntegerSensor(wrapper, manager, sensor) for sensor in sensors]
+            [WinixIntegerSensor(wrapper, coordinator, sensor) for sensor in sensors]
         )
 
         entities.extend(
             [
-                WinixSensor(wrapper, manager, description)
+                WinixSensor(wrapper, coordinator, description)
                 for description in SENSOR_DESCRIPTIONS
                 if description.exists_fn(wrapper)
             ]
@@ -138,7 +139,7 @@ class WinixSensor(WinixEntity, SensorEntity):
     def __init__(
         self,
         wrapper: WinixDeviceWrapper,
-        coordinator: WinixManager,
+        coordinator: WinixDeviceCoordinator,
         description: WinixSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
@@ -184,7 +185,7 @@ class WinixIntegerSensor(WinixSensor):
     def __init__(
         self,
         wrapper: WinixDeviceWrapper,
-        coordinator: WinixManager,
+        coordinator: WinixDeviceCoordinator,
         sensor_info: SensorInfo,
     ) -> None:
         """Initialize the sensor."""
