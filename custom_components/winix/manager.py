@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from winix import WinixAccount, auth
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_call_later
@@ -13,15 +13,22 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
+from homeassistant.util.hass_dict import HassKey
 
 from .const import LOGGER, WINIX_DOMAIN
 from .device_wrapper import WinixDeviceWrapper
-from .driver import WinixTransientError
+from .driver import PollLimiter, WinixRateLimitError, WinixTransientError
 from .helpers import Helpers
 from .model import ModelsInfo
 
 RETRY_INTERVAL_SECONDS = 15
 STATE_REFRESH_DELAY = 4
+
+# Kept for the life of Home Assistant, so reloads and setup retries don't
+# forget a device's rate-limit pause or the polls it already made.
+POLL_LIMITERS: HassKey[dict[str, PollLimiter]] = HassKey(
+    f"{WINIX_DOMAIN}_poll_limiters"
+)
 
 
 class WinixEntity(CoordinatorEntity):
@@ -105,14 +112,36 @@ class WinixManager(DataUpdateCoordinator):
 
         LOGGER.info("Updating devices")
         update_error: tuple[WinixTransientError, str] | None = None
+        rate_limit: tuple[WinixRateLimitError, str] | None = None
         updated_device = False
         for device_wrapper in self._device_wrappers:
             try:
                 await device_wrapper.update()
                 updated_device = True
+            except WinixRateLimitError as err:
+                # The device keeps its last state and is read again at the
+                # first regular poll after the delay.
+                alias = device_wrapper.device_stub.alias
+                LOGGER.debug(
+                    "%s: skipping this poll (%s); next read in %.0f s or later",
+                    alias,
+                    err,
+                    err.retry_after,
+                )
+                if rate_limit is None or err.retry_after > rate_limit[0].retry_after:
+                    rate_limit = (err, alias)
             except WinixTransientError as err:
                 if update_error is None:
                     update_error = (err, device_wrapper.device_stub.alias)
+
+        # Entities are created from the first refresh, so setup waits until
+        # every device can be read rather than leave a device without them.
+        if rate_limit is not None and self._setting_up():
+            err, device_alias = rate_limit
+            raise UpdateFailed(
+                f"Winix rate limit for `{device_alias}`: {err}",
+                retry_after=err.retry_after,
+            ) from err
 
         if update_error is None:
             self._retry_on_error = False
@@ -135,6 +164,13 @@ class WinixManager(DataUpdateCoordinator):
         raise UpdateFailed(
             f"Retry failed updating `{device_alias}` ({err}), resuming normal polling"
         ) from err
+
+    def _setting_up(self) -> bool:
+        """Return True during the refresh that sets up the config entry."""
+        return (
+            self.config_entry is not None
+            and self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+        )
 
     def update_features(self) -> None:
         """Update the supported features based on the current state."""
@@ -163,10 +199,15 @@ class WinixManager(DataUpdateCoordinator):
         )
 
         if device_stubs:
+            limiters = self.hass.data.setdefault(POLL_LIMITERS, {})
             for device_stub in device_stubs:
                 try:
                     wrapper = WinixDeviceWrapper(
-                        self._client, device_stub, LOGGER, identity_id
+                        self._client,
+                        device_stub,
+                        LOGGER,
+                        identity_id,
+                        limiters.setdefault(device_stub.id, PollLimiter()),
                     )
                 except ValueError as err:
                     LOGGER.warning("Skipping device: %s", err)

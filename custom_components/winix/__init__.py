@@ -53,7 +53,10 @@ SUPPORTED_PLATFORMS = [
     Platform.SELECT,
     Platform.SWITCH,
 ]
-DEFAULT_SCAN_INTERVAL: Final = 30
+# 125 s leaves room for three extra reads per device in the Winix 10-minute
+# window. At 120 s, Home Assistant's rounding of the timer fits a sixth regular
+# poll into the window.
+DEFAULT_SCAN_INTERVAL: Final = 125
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: WinixConfigEntry) -> bool:
