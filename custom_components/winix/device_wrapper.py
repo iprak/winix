@@ -355,11 +355,12 @@ class WinixDeviceWrapper:
     async def async_ensure_on(self) -> None:
         """Ensure the device is powered on."""
         if not self._on:
-            self._on = True
-            self._state[ATTR_POWER] = ON_VALUE
-
             self._logger.debug("%s => turned on", self._alias)
             await self._driver.turn_on()
+
+            # Update the cache only once the driver call has succeeded.
+            self._on = True
+            self._state[ATTR_POWER] = ON_VALUE
 
     async def async_turn_on(self) -> None:
         """Turn on the device. Air purifiers enter Auto mode; other devices simply power on."""
@@ -370,13 +371,13 @@ class WinixDeviceWrapper:
     async def async_turn_off(self) -> None:
         """Turn off the device."""
         if self._on:
+            self._logger.debug("%s => turned off", self._alias)
+            await self._driver.turn_off()
+
             self._on = False
             # Dehumidifiers may transition to AUTO_DRY_VALUE instead;
             # next refresh reconciles.
             self._state[ATTR_POWER] = OFF_VALUE
-
-            self._logger.debug("%s => turned off", self._alias)
-            await self._driver.turn_off()
 
     async def async_set_mode(self, mode: str) -> None:
         """Set the operating mode. Accepts device-specific mode constants.
@@ -393,6 +394,9 @@ class WinixDeviceWrapper:
             if mode == MODE_AUTO:
                 if self._auto:
                     return
+                self._logger.debug("%s => set mode=auto", self._alias)
+                await self._driver.auto()
+
                 self._auto = True
                 self._manual = False
                 self._sleep = False
@@ -400,12 +404,12 @@ class WinixDeviceWrapper:
                 self._state[ATTR_AIRFLOW] = (
                     AIRFLOW_LOW  # Something other than AIRFLOW_SLEEP
                 )
-
-                self._logger.debug("%s => set mode=auto", self._alias)
-                await self._driver.auto()
             elif mode == MODE_MANUAL:
                 if self._manual:
                     return
+                self._logger.debug("%s => set mode=manual", self._alias)
+                await self._driver.manual()
+
                 self._manual = True
                 self._auto = False
                 self._sleep = False
@@ -413,9 +417,6 @@ class WinixDeviceWrapper:
                 self._state[ATTR_AIRFLOW] = (
                     AIRFLOW_LOW  # Something other than AIRFLOW_SLEEP
                 )
-
-                self._logger.debug("%s => set mode=manual", self._alias)
-                await self._driver.manual()
         elif self.is_dehumidifier:
             if self._state.get(ATTR_MODE) == mode:
                 return
@@ -426,21 +427,21 @@ class WinixDeviceWrapper:
         """Turn on plasma wave."""
 
         if force or not self._plasma_on:
-            self._plasma_on = True
-            self._state[ATTR_PLASMA] = ON_VALUE
-
             self._logger.debug("%s => set plasmawave=on", self._alias)
             await self._driver.plasmawave_on()
+
+            self._plasma_on = True
+            self._state[ATTR_PLASMA] = ON_VALUE
 
     async def async_plasmawave_off(self, force: bool = False) -> None:
         """Turn off plasma wave."""
 
         if force or self._plasma_on:
-            self._plasma_on = False
-            self._state[ATTR_PLASMA] = OFF_VALUE
-
             self._logger.debug("%s => set plasmawave=off", self._alias)
             await self._driver.plasmawave_off()
+
+            self._plasma_on = False
+            self._state[ATTR_PLASMA] = OFF_VALUE
 
     @property
     def is_child_lock_on(self) -> bool | None:
@@ -491,14 +492,14 @@ class WinixDeviceWrapper:
         """Turn the purifier in Manual mode with Sleep airflow. Plasma state is left unchanged."""
 
         if not self._sleep:
+            self._logger.debug("%s => set mode=sleep", self._alias)
+            await self._driver.sleep()
+
             self._sleep = True
             self._auto = False
             self._manual = False
             self._state[ATTR_AIRFLOW] = AIRFLOW_SLEEP
             self._state[ATTR_MODE] = MODE_MANUAL
-
-            self._logger.debug("%s => set mode=sleep", self._alias)
-            await self._driver.sleep()
 
     async def async_set_speed(self, speed) -> None:
         """Set the device fan speed."""
