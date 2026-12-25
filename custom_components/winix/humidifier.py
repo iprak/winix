@@ -23,7 +23,7 @@ from .const import (
     LOGGER,
 )
 from .device_wrapper import WinixDeviceWrapper
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 
 
 async def async_setup_entry(
@@ -34,7 +34,7 @@ async def async_setup_entry(
     """Set up Winix dehumidifier entities."""
     manager = entry.runtime_data
     entities = [
-        WinixDehumidifier(wrapper, manager)
+        WinixDehumidifier(wrapper, manager.get_coordinator(wrapper))
         for wrapper in manager.get_device_wrappers()
         if wrapper.is_dehumidifier
     ]
@@ -55,7 +55,9 @@ class WinixDehumidifier(WinixEntity, HumidifierEntity):
 
     _attr_translation_key = "dehumidifier"
 
-    def __init__(self, wrapper: WinixDeviceWrapper, coordinator: WinixManager) -> None:
+    def __init__(
+        self, wrapper: WinixDeviceWrapper, coordinator: WinixDeviceCoordinator
+    ) -> None:
         """Initialize the dehumidifier entity."""
         super().__init__(wrapper, coordinator)
         self._attr_unique_id = f"dehumidifier_{self._mac}"

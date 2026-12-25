@@ -15,7 +15,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import WINIX_DOMAIN, WinixConfigEntry
 from .const import LOGGER
 from .device_wrapper import WinixDeviceWrapper
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,7 +58,7 @@ async def async_setup_entry(
     manager = entry.runtime_data
 
     entities = [
-        WinixSwitchEntity(wrapper, manager, description)
+        WinixSwitchEntity(wrapper, manager.get_coordinator(wrapper), description)
         for description in SWITCH_DESCRIPTIONS
         for wrapper in manager.get_device_wrappers()
         if description.exists_fn(wrapper)
@@ -75,7 +75,7 @@ class WinixSwitchEntity(WinixEntity, SwitchEntity):
     def __init__(
         self,
         wrapper: WinixDeviceWrapper,
-        coordinator: WinixManager,
+        coordinator: WinixDeviceCoordinator,
         description: WinixSwitchEntityDescription,
     ) -> None:
         """Initialize the switch."""
