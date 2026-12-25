@@ -16,7 +16,7 @@ from . import WINIX_DOMAIN, WinixConfigEntry
 from .const import ATTR_AIRFLOW, DEHUMIDIFIER_FAN_SPEEDS, LOGGER
 from .device_wrapper import WinixDeviceWrapper
 from .driver import BrightnessLevel
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -82,7 +82,7 @@ async def async_setup_entry(
     manager = entry.runtime_data
 
     entities = [
-        WinixSelectEntity(wrapper, manager, description)
+        WinixSelectEntity(wrapper, manager.get_coordinator(wrapper), description)
         for description in SELECT_DESCRIPTIONS
         for wrapper in manager.get_device_wrappers()
         if description.exists_fn(wrapper)
@@ -99,7 +99,7 @@ class WinixSelectEntity(WinixEntity, SelectEntity):
     def __init__(
         self,
         wrapper: WinixDeviceWrapper,
-        coordinator: WinixManager,
+        coordinator: WinixDeviceCoordinator,
         description: WinixSelectEntityDescription,
     ) -> None:
         """Initialize the select."""

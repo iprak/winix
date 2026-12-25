@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import WinixConfigEntry
 from .const import BINARY_SENSOR_AUTO_DRY, BINARY_SENSOR_WATER_TANK, LOGGER
 from .device_wrapper import WinixDeviceWrapper
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,7 +52,7 @@ async def async_setup_entry(
     manager = entry.runtime_data
 
     entities = [
-        WinixBinarySensor(wrapper, manager, description)
+        WinixBinarySensor(wrapper, manager.get_coordinator(wrapper), description)
         for description in BINARY_SENSOR_DESCRIPTIONS
         for wrapper in manager.get_device_wrappers()
         if description.exists_fn(wrapper)
@@ -69,7 +69,7 @@ class WinixBinarySensor(WinixEntity, BinarySensorEntity):
     def __init__(
         self,
         wrapper: WinixDeviceWrapper,
-        coordinator: WinixManager,
+        coordinator: WinixDeviceCoordinator,
         description: WinixBinarySensorEntityDescription,
     ) -> None:
         """Initialize the binary sensor."""
