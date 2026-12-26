@@ -694,3 +694,57 @@ async def test_async_ac_set_turbo(on, expected) -> None:
 
         set_turbo.assert_called_once_with(on)
         assert wrapper.ac_turbo_on is expected
+
+
+@pytest.mark.parametrize(
+    ("driver_method", "call", "setup"),
+    [
+        ("turn_on", "async_ensure_on", None),
+        ("turn_off", "async_turn_off", "async_ensure_on"),
+        ("auto", "async_set_mode", None),
+        ("manual", "async_set_mode", None),
+        ("sleep", "async_sleep", None),
+        ("plasmawave_on", "async_plasmawave_on", None),
+        ("plasmawave_off", "async_plasmawave_off", "async_plasmawave_on"),
+    ],
+)
+async def test_failed_command_leaves_cached_state_unchanged(
+    driver_method: str, call: str, setup: str | None
+) -> None:
+    """The cache is only updated once the driver call has succeeded."""
+    wrapper = build_mock_wrapper()
+    if setup:
+        with (
+            patch.object(wrapper._driver, "turn_on"),
+            patch.object(wrapper._driver, "plasmawave_on"),
+        ):
+            await getattr(wrapper, setup)()
+
+    def snapshot():
+        return (
+            wrapper.is_on,
+            wrapper.is_auto,
+            wrapper.is_manual,
+            wrapper.is_sleep,
+            wrapper.is_plasma_on,
+            dict(wrapper.get_state()),
+        )
+
+    before = snapshot()
+    args = {"auto": (MODE_AUTO,), "manual": (MODE_MANUAL,)}.get(driver_method, ())
+
+    with (
+        patch.object(
+            wrapper._driver, driver_method, AsyncMock(side_effect=RuntimeError("429"))
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        await getattr(wrapper, call)(*args)
+
+    assert snapshot() == before
+
+    # Retrying must reach the driver instead of being skipped as a no-op.
+    retry = AsyncMock()
+    with patch.object(wrapper._driver, driver_method, retry):
+        await getattr(wrapper, call)(*args)
+    assert retry.call_count == 1
