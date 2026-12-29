@@ -185,6 +185,11 @@ class WinixManager:
         for coordinator in self._coordinators.values():
             await coordinator.async_config_entry_first_refresh()
 
+    async def async_shutdown(self) -> None:
+        """Shut down every device coordinator."""
+        for coordinator in self._coordinators.values():
+            await coordinator.async_shutdown()
+
     def get_coordinator(self, wrapper: WinixDeviceWrapper) -> WinixDeviceCoordinator:
         """Return the coordinator that polls a device."""
         return self._coordinators[wrapper.device_stub.id]

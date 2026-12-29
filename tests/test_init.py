@@ -1,12 +1,13 @@
 """Test component setup."""
 
 import dataclasses
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.winix import async_unload_entry
 from custom_components.winix.const import WINIX_DOMAIN
 from custom_components.winix.helpers import WinixException
 from custom_components.winix.stub import MyWinixDeviceStub
@@ -72,6 +73,34 @@ async def test_setup_retries_on_network_error(
         await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.parametrize("unload_ok", [True, False])
+async def test_unload_shuts_down_manager_after_platforms(
+    hass: HomeAssistant, unload_ok: bool
+) -> None:
+    """Only a successful platform unload shuts down its coordinator manager."""
+    entry = config_entry(hass)
+    manager = Mock()
+    manager.async_shutdown = AsyncMock()
+    entry.runtime_data = manager
+
+    with (
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            new=AsyncMock(return_value=unload_ok),
+        ) as unload_platforms,
+        patch.object(hass.config_entries, "async_loaded_entries", return_value=[entry]),
+    ):
+        assert await async_unload_entry(hass, entry) is unload_ok
+
+    unload_platforms.assert_awaited_once()
+    if unload_ok:
+        manager.async_shutdown.assert_awaited_once()
+    else:
+        manager.async_shutdown.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
