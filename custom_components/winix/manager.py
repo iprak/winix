@@ -37,7 +37,9 @@ class WinixEntity(CoordinatorEntity):
     _attr_has_entity_name = True
     _attr_attribution = "Data provided by Winix"
 
-    def __init__(self, wrapper: WinixDeviceWrapper, coordinator: WinixManager) -> None:
+    def __init__(
+        self, wrapper: WinixDeviceWrapper, coordinator: WinixDeviceCoordinator
+    ) -> None:
         """Initialize the Winix entity."""
         super().__init__(coordinator)
 
@@ -78,7 +80,79 @@ class WinixEntity(CoordinatorEntity):
             self.coordinator.async_update_listeners()
 
 
-class WinixManager(DataUpdateCoordinator):
+class WinixDeviceCoordinator(DataUpdateCoordinator[None]):
+    """Poll one Winix device on its own schedule.
+
+    Winix rate-limits each device separately, so each device has its own
+    coordinator: a refresh requested after a command reads only that device
+    and restarts its poll timer, and a failure on one device doesn't affect
+    the others.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        device_wrapper: WinixDeviceWrapper,
+        update_interval: timedelta,
+    ) -> None:
+        """Initialize the coordinator for one device."""
+        self.device_wrapper = device_wrapper
+        self._retry_on_error = False
+
+        super().__init__(
+            hass,
+            LOGGER,
+            name=f"Winix {device_wrapper.device_stub.alias}",
+            update_interval=update_interval,
+            config_entry=entry,
+        )
+
+    async def _async_update_data(self) -> None:
+        """Fetch the latest state of the device."""
+        alias = self.device_wrapper.device_stub.alias
+        try:
+            await self.device_wrapper.update()
+        except WinixRateLimitError as err:
+            # Entities are created from the first refresh, so setup waits
+            # until the device can be read rather than leave it without them.
+            if self._setting_up():
+                raise UpdateFailed(
+                    f"Winix rate limit for `{alias}`: {err}",
+                    retry_after=err.retry_after,
+                ) from err
+            # The device keeps its last state and is read again at the first
+            # regular poll after the delay.
+            LOGGER.debug(
+                "%s: skipping this poll (%s); next read in %.0f s or later",
+                alias,
+                err,
+                err.retry_after,
+            )
+        except WinixTransientError as err:
+            if not self._retry_on_error:
+                self._retry_on_error = True
+                raise UpdateFailed(
+                    f"Transient error updating `{alias}` ({err}), will retry in {RETRY_INTERVAL_SECONDS} seconds",
+                    retry_after=RETRY_INTERVAL_SECONDS,
+                ) from err
+
+            self._retry_on_error = False
+            raise UpdateFailed(
+                f"Retry failed updating `{alias}` ({err}), resuming normal polling"
+            ) from err
+
+        self._retry_on_error = False
+
+    def _setting_up(self) -> bool:
+        """Return True during the refresh that sets up the config entry."""
+        return (
+            self.config_entry is not None
+            and self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+        )
+
+
+class WinixManager:
     """Representation of the Winix device manager."""
 
     def __init__(
@@ -91,86 +165,29 @@ class WinixManager(DataUpdateCoordinator):
     ) -> None:
         """Initialize the manager."""
 
+        self.hass = hass
+        self._entry = entry
         # Always initialize _device_wrappers in case async_prepare_devices_wrappers
         # was not invoked.
         self._device_wrappers: list[WinixDeviceWrapper] = []
+        self._coordinators: dict[str, WinixDeviceCoordinator] = {}
         self._auth_response = auth_response
         self._client = client
-        self._retry_on_error = False
+        self._update_interval = timedelta(seconds=scan_interval)
         self.models: ModelsInfo = ModelsInfo()
 
-        super().__init__(
-            hass,
-            LOGGER,
-            name="WinixManager",
-            update_interval=timedelta(seconds=scan_interval),
-            config_entry=entry,
-        )
+    async def async_config_entry_first_refresh(self) -> None:
+        """Read every device once while the config entry is set up.
 
-    async def _async_update_data(self) -> None:
-        """Fetch the latest data from the source. This overrides the method in DataUpdateCoordinator."""
+        Raises ConfigEntryNotReady when a device cannot be read, so setup is
+        retried instead of creating entities without that device's state.
+        """
+        for coordinator in self._coordinators.values():
+            await coordinator.async_config_entry_first_refresh()
 
-        LOGGER.info("Updating devices")
-        update_error: tuple[WinixTransientError, str] | None = None
-        rate_limit: tuple[WinixRateLimitError, str] | None = None
-        updated_device = False
-        for device_wrapper in self._device_wrappers:
-            try:
-                await device_wrapper.update()
-                updated_device = True
-            except WinixRateLimitError as err:
-                # The device keeps its last state and is read again at the
-                # first regular poll after the delay.
-                alias = device_wrapper.device_stub.alias
-                LOGGER.debug(
-                    "%s: skipping this poll (%s); next read in %.0f s or later",
-                    alias,
-                    err,
-                    err.retry_after,
-                )
-                if rate_limit is None or err.retry_after > rate_limit[0].retry_after:
-                    rate_limit = (err, alias)
-            except WinixTransientError as err:
-                if update_error is None:
-                    update_error = (err, device_wrapper.device_stub.alias)
-
-        # Entities are created from the first refresh, so setup waits until
-        # every device can be read rather than leave a device without them.
-        if rate_limit is not None and self._setting_up():
-            err, device_alias = rate_limit
-            raise UpdateFailed(
-                f"Winix rate limit for `{device_alias}`: {err}",
-                retry_after=err.retry_after,
-            ) from err
-
-        if update_error is None:
-            self._retry_on_error = False
-            return
-
-        # The coordinator suppresses listeners on consecutive failures, even if
-        # some wrappers refreshed successfully.
-        if updated_device and not self.last_update_success:
-            self.async_update_listeners()
-
-        err, device_alias = update_error
-        if not self._retry_on_error:
-            self._retry_on_error = True
-            raise UpdateFailed(
-                f"Transient error updating `{device_alias}` ({err}), will retry in {RETRY_INTERVAL_SECONDS} seconds",
-                retry_after=RETRY_INTERVAL_SECONDS,
-            ) from err
-
-        self._retry_on_error = False
-        raise UpdateFailed(
-            f"Retry failed updating `{device_alias}` ({err}), resuming normal polling"
-        ) from err
-
-    def _setting_up(self) -> bool:
-        """Return True during the refresh that sets up the config entry."""
-        return (
-            self.config_entry is not None
-            and self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
-        )
+    def get_coordinator(self, wrapper: WinixDeviceWrapper) -> WinixDeviceCoordinator:
+        """Return the coordinator that polls a device."""
+        return self._coordinators[wrapper.device_stub.id]
 
     def update_features(self) -> None:
         """Update the supported features based on the current state."""
@@ -185,6 +202,7 @@ class WinixManager(DataUpdateCoordinator):
         Raises WinixException.
         """
         self._device_wrappers = []  # Reset device_stubs
+        self._coordinators = {}
 
         token = access_token or self._auth_response.access_token
         id_tok = id_token or self._auth_response.id_token
@@ -222,6 +240,9 @@ class WinixManager(DataUpdateCoordinator):
                     raise
 
                 self._device_wrappers.append(wrapper)
+                self._coordinators[device_stub.id] = WinixDeviceCoordinator(
+                    self.hass, self._entry, wrapper, self._update_interval
+                )
 
             LOGGER.info("%d devices found", len(self._device_wrappers))
         else:

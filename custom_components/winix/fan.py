@@ -29,7 +29,7 @@ from .const import (
     WINIX_DOMAIN,
 )
 from .device_wrapper import WinixDeviceWrapper
-from .manager import WinixEntity, WinixManager
+from .manager import WinixDeviceCoordinator, WinixEntity
 
 
 async def async_setup_entry(
@@ -40,7 +40,7 @@ async def async_setup_entry(
     """Set up the Winix air purifiers."""
     manager = entry.runtime_data
     entities = [
-        WinixPurifier(wrapper, manager)
+        WinixPurifier(wrapper, manager.get_coordinator(wrapper))
         for wrapper in manager.get_device_wrappers()
         if wrapper.is_air_purifier
     ]
@@ -98,7 +98,9 @@ class WinixPurifier(WinixEntity, FanEntity):
 
     _attr_translation_key = "purifier"
 
-    def __init__(self, wrapper: WinixDeviceWrapper, coordinator: WinixManager) -> None:
+    def __init__(
+        self, wrapper: WinixDeviceWrapper, coordinator: WinixDeviceCoordinator
+    ) -> None:
         """Initialize the entity."""
         super().__init__(wrapper, coordinator)
         # Legacy format retained for existing installations; new entity types
