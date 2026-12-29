@@ -302,6 +302,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry, SUPPORTED_PLATFORMS
     )
 
+    if unload_ok:
+        await entry.runtime_data.async_shutdown()
+
     other_loaded_entries = [
         _entry
         for _entry in hass.config_entries.async_loaded_entries(WINIX_DOMAIN)

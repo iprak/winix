@@ -170,6 +170,20 @@ async def test_reload_reuses_poll_limiters_and_builds_coordinators() -> None:
     assert built.call_count == 4
 
 
+async def test_shutdown_shuts_down_each_coordinator() -> None:
+    """The manager shuts down all of its per-device coordinators."""
+    coordinators = {
+        "device_1": SimpleNamespace(async_shutdown=AsyncMock()),
+        "device_2": SimpleNamespace(async_shutdown=AsyncMock()),
+    }
+    manager = SimpleNamespace(_coordinators=coordinators)
+
+    await WinixManager.async_shutdown(manager)
+
+    for coordinator in coordinators.values():
+        coordinator.async_shutdown.assert_awaited_once()
+
+
 async def test_refresh_after_command_restarts_only_that_devices_timer(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
