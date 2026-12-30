@@ -190,7 +190,7 @@ class WinixDriver:
 
         LOGGER.debug("_rpc_attr attribute=%s, value=%s", attr, value)
 
-        for _ in range(2):
+        for attempt in range(2):
             try:
                 response = await self._client.get(
                     self.CTRL_URL.format(
@@ -206,7 +206,7 @@ class WinixDriver:
                 LOGGER.debug("_rpc_attr response=%s", raw_resp)
             except aiohttp.ClientResponseError as err:
                 # These responses are transient and may resolve on retry
-                if err.status in [500, 503]:
+                if attempt == 0 and err.status in [500, 503]:
                     await asyncio.sleep(RETRY_DELAY)
                     continue
 

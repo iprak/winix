@@ -108,6 +108,28 @@ async def test_control_retries_on_server_error(mock_airpurifier_driver, status) 
     sleep.assert_awaited_once()
 
 
+@pytest.mark.parametrize("status", [500, 503])
+async def test_control_raises_when_retry_fails(mock_airpurifier_driver, status) -> None:
+    """Test _rpc_attr raises HomeAssistantError when the retry also fails."""
+
+    response = Mock()
+    response.raise_for_status.side_effect = aiohttp.ClientResponseError(
+        request_info=Mock(), history=(), status=status, message="Server error"
+    )
+    mock_airpurifier_driver._client.get = AsyncMock(return_value=response)  # noqa: SLF001
+
+    with (
+        patch("custom_components.winix.driver.asyncio.sleep", AsyncMock()) as sleep,
+        pytest.raises(
+            HomeAssistantError, match=f"Failed to download data: HTTP {status}"
+        ),
+    ):
+        await mock_airpurifier_driver.control(ATTR_POWER, OFF_VALUE)
+
+    assert mock_airpurifier_driver._client.get.call_count == 2  # noqa: SLF001
+    sleep.assert_awaited_once()
+
+
 async def test_control_raises_on_non_retryable_http_error(
     mock_airpurifier_driver,
 ) -> None:
