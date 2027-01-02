@@ -3,10 +3,10 @@
 from typing import Any
 
 from homeassistant.components.climate import (
-    ATTR_TEMPERATURE,
     ENTITY_ID_FORMAT,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     HVACMode,
 )
 from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
@@ -155,7 +155,9 @@ class WinixAirConditioner(WinixEntity, ClimateEntity):
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
+        temperature = kwargs.get(
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE,
+        )
         if temperature is None:
             return
         await self.device_wrapper.async_ac_set_target_temperature(int(temperature))
